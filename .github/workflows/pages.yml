@@ -1,0 +1,83 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Prepare static site
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p _site/vendor
+          cp index.html app.js styles.css _site/
+          cp vendor/supabase.min.js vendor/SUPABASE-LICENSE.txt _site/vendor/
+          touch _site/.nojekyll
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import pathlib
+          import sys
+
+          url = os.environ.get("SUPABASE_URL", "")
+          key = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")
+
+          if key.startswith("sb_secret_"):
+              sys.exit("Refusing to publish a Supabase secret key. Use a publishable key.")
+
+          parts = key.split(".")
+          if len(parts) == 3:
+              try:
+                  payload = parts[1] + "=" * (-len(parts[1]) % 4)
+                  claims = json.loads(base64.urlsafe_b64decode(payload))
+              except (ValueError, json.JSONDecodeError):
+                  claims = {}
+              if claims.get("role") == "service_role":
+                  sys.exit("Refusing to publish a service_role JWT. Use a publishable key.")
+
+          config = {"url": url, "publishableKey": key}
+          source = "window.TALLY_SUPABASE_CONFIG = " + json.dumps(config) + ";\n"
+          pathlib.Path("_site/supabase-config.js").write_text(source, encoding="utf-8")
+          PY
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload static site
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Deploy site
+        id: deployment
+        uses: actions/deploy-pages@v4

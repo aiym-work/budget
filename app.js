@@ -128,7 +128,7 @@
   }
   async function initializeSupabase(){
     const config=window.TALLY_SUPABASE_CONFIG||{};
-    if(!window.supabase||!config.url||!config.publishableKey){updateAccountUI('Supabase is not connected yet. Add the project URL and publishable key in environment settings.');return}
+    if(!window.supabase||!config.url||!config.publishableKey){updateAccountUI('Supabase is not connected yet. Configure the project URL and publishable key for this app to enable sync.');return}
     try{
       supabaseClient=window.supabase.createClient(config.url,config.publishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
       updateAccountUI('Supabase is ready. Sign in or create a free account.','ready');
@@ -155,7 +155,7 @@
     const form=$('#authForm');if(!form.reportValidity())return;
     updateAccountUI('Creating your account…');
     try{
-      const result=await supabaseClient.auth.signUp({email:$('#authEmail').value.trim(),password:$('#authPassword').value,options:{emailRedirectTo:window.location.origin}});
+      const result=await supabaseClient.auth.signUp({email:$('#authEmail').value.trim(),password:$('#authPassword').value,options:{emailRedirectTo:new URL('./',window.location.href).href}});
       if(result.error)throw result.error;$('#authPassword').value='';
       if(result.data.session){await hydrateCloud(result.data.user);toast('Account created')}
       else updateAccountUI('Check your email to confirm your account, then sign in.','ready');
