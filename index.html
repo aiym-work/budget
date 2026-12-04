@@ -65,7 +65,7 @@
             <div class="category-grid" id="expenseCategories" aria-label="Expense categories"></div>
           </section>
         </div>
-        <p class="drag-hint">Drag a category onto an account, or an account onto a category, to start a transaction.</p>
+        <p class="drag-hint">Drag income to an account · an account to an expense or another account.</p>
       </section>
 
       <section class="view history-view" id="activityView" aria-labelledby="historyTitle">
@@ -145,6 +145,7 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="money-drag-ghost" id="moneyDragGhost" aria-hidden="true" hidden><span class="money-drag-glyph">₸</span></div>
   <div class="modal-backdrop" id="modalBackdrop" hidden><section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-header"><div><p class="eyebrow" id="modalEyebrow">TALLY</p><h2 id="modalTitle">New transaction</h2></div><button class="close-button" id="closeModal" type="button" aria-label="Close dialog">×</button></div><div id="modalBody"></div></section></div>
   <script src="vendor/supabase.min.js"></script>
   <script src="./supabase-config.js"></script>
