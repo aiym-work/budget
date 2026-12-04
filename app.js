@@ -219,6 +219,7 @@
     if(e.pointerType==='touch'&&!e.target.closest('.category-icon,.wallet-icon'))return;
     const source=dropSource(card);if(!source)return;
     moneyGesture={pointerId:e.pointerId,card:card,source:source,startX:e.clientX,startY:e.clientY,active:false};
+    try{card.setPointerCapture(e.pointerId)}catch(_){}
   }
   function updateDropTargets(source){
     $$('.category-card,.wallet-card').forEach(card=>card.classList.toggle('drop-target-ready',validMoneyDrop(source,dropTarget(card))));

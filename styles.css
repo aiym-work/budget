@@ -62,14 +62,15 @@ h2 { margin-bottom: 0; font-size: 14px; font-weight: 650; letter-spacing: -.2px;
 .category-card:hover, .wallet-card:hover { background: var(--surface-soft); border-color: var(--line); transform: translateY(-1px); }
 .category-card[data-type="income"], .wallet-card { cursor: grab; user-select: none; -webkit-user-drag: none; }
 .category-card[data-type="income"]:active, .wallet-card:active { cursor: grabbing; }
-.category-icon, .wallet-icon { touch-action: none; }
+.category-icon, .wallet-icon { position: relative; touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.category-icon::after, .wallet-icon::after { position: absolute; inset: -7px; border-radius: 50%; background: transparent; content: ""; }
 .category-card.drop-target-ready, .wallet-card.drop-target-ready { border-color: #97c7a2; background: var(--green-soft); box-shadow: 0 0 0 1px #8bbd96 inset; }
 .category-card.drop-target-hover, .wallet-card.drop-target-hover { border-color: #54966a; background: #dceee0; box-shadow: 0 0 0 2px #8bbd96 inset; transform: scale(1.035); }
 .category-card.drag-origin, .wallet-card.drag-origin { opacity: .5; }
 .money-drag-ghost { position: fixed; z-index: 50; top: 0; left: 0; width: 56px; height: 56px; display: grid; place-items: center; transform: translate(-50%, -50%); border: 1px solid rgba(255,255,255,.82); border-radius: 50%; background: linear-gradient(145deg, #65a978, #367553); box-shadow: 0 8px 24px rgba(28, 60, 39, .25), 0 0 0 5px rgba(101,169,120,.17); color: white; font-size: 22px; font-weight: 700; pointer-events: none; will-change: left, top; }
 .money-drag-ghost[hidden] { display: none; }
 .money-drag-ghost .money-drag-glyph { display: grid; width: 100%; height: 100%; place-items: center; border-radius: 50%; }
-body.money-dragging { cursor: grabbing; user-select: none; }
+body.money-dragging, body.money-dragging * { cursor: grabbing; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .category-icon, .wallet-icon { width: 39px; height: 39px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; font-size: 19px; }
 .category-name, .wallet-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 9px; line-height: 1.15; font-weight: 570; }
 .category-amount, .wallet-balance { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 9px; line-height: 1.15; font-weight: 550; }
@@ -319,6 +320,7 @@ body.dark .report-tab.active { box-shadow: 0 1px 4px rgba(0,0,0,.25); }
   .category-name, .wallet-name, .category-amount, .wallet-balance { font-size: 8px; }
   .category-budget { font-size: 7px; }
   .drag-hint { margin-top: 4px; font-size: 8px; }
+  .category-icon::after, .wallet-icon::after { inset: -7px; }
   .bottom-nav { min-height: calc(62px + env(safe-area-inset-bottom)); padding-right: 9px; padding-left: 9px; }
   .bottom-nav-inner { height: 54px; }
   .nav-item { font-size: 8px; }
