@@ -56,7 +56,7 @@
       if(i%2===0)p.transactions.push({id:uid(),date:dateOffset(-i,18),type:'income',categoryId:'freelance',name:'Project work',amount:45000+i*2000,walletId:'kaspi'});
     }
   }
-  let view='overview', month=new Date(today.getFullYear(),today.getMonth(),1), color='#7ca984', icon='✦', toastTimer;
+  let view='overview', reportSection='overview', month=new Date(today.getFullYear(),today.getMonth(),1), color='#7ca984', icon='✦', toastTimer;
   let supabaseClient=null, cloudUser=null, syncTimer=null, syncing=false, syncAgain=false, cloudChannel=null;
   const profile=()=>state.profiles.find(p=>p.id===state.current)||state.profiles[0];
   const save=()=>{localStorage.setItem(KEY,JSON.stringify(state));if(supabaseClient&&cloudUser){clearTimeout(syncTimer);syncTimer=setTimeout(()=>{syncTimer=null;syncToCloud()},650)}};
@@ -169,26 +169,43 @@
     return '<div class="transaction-row"><span class="transaction-icon">'+esc(c&&c.icon||'⇄')+'</span><span class="transaction-copy"><strong>'+esc(label)+'</strong><small>'+esc(meta)+'</small></span><span class="transaction-amount '+(t.type==='income'?'amount-income':t.type==='transfer'?'amount-transfer':'amount-expense')+'">'+sign+money(t.amount)+'</span></div>';
   }
   function render(){
-    const p=profile(), s=sums(), all=transactions().slice().sort((a,b)=>b.date.localeCompare(a.date));
-    $('#profileName').textContent=p.name;$('.profile-avatar').textContent=initials(p.name);$('.user-initial').textContent=initials(p.name);
-    $('#monthLabel').innerHTML=monthName()+' <span>⌄</span>';$('#totalBalance').textContent=money(totalWallets());$('#walletColumnTotal').innerHTML=money(totalWallets())+' <small>available</small>';
-    $('#totalIncome').textContent=money(s.income);$('#totalSpent').textContent=money(s.expense);$('#incomeColumnTotal').innerHTML=money(s.income)+' <small>this month</small>';$('#expenseColumnTotal').innerHTML=money(s.expense)+' <small>this month</small>';
-    const limits=cats('expense').reduce((n,c)=>n+Number(c.budget||0),0);$('#spendSub').textContent=limits?'of '+money(limits)+' monthly budget':'No monthly limits set';$('#spendProgress').style.width=limits?Math.min(100,s.expense/limits*100)+'%':'0%';$('#incomeSub').textContent='Across '+cats('income').length+' income sources';
-    $('#incomeCategories').innerHTML=cats('income').filter(c=>!c.parentId).map(categoryTile).join('');$('#expenseCategories').innerHTML=cats('expense').filter(c=>!c.parentId).map(categoryTile).join('');
-    $('#walletList').innerHTML=p.wallets.map(w=>'<article class="wallet-card" draggable="true" data-wallet-id="'+esc(w.id)+'" tabindex="0"><span class="wallet-icon" style="background:'+esc(w.color)+'">'+esc(w.icon)+'</span><span class="wallet-info"><strong>'+esc(w.name)+'</strong><small>available balance</small></span><span class="wallet-balance">'+money(w.balance)+'</span></article>').join('');
-    $('#recentTransactions').innerHTML=all.slice(0,4).map(txRow).join('')||'<div class="empty-state">No transactions yet this month.</div>';
-    $('#budgetSpotlight').innerHTML=cats('expense').filter(c=>c.budget).slice(0,3).map(c=>'<div class="spotlight-row"><span class="spotlight-name" style="--spot:'+esc(c.color)+'"><i></i>'+esc(c.name)+'</span><span class="spotlight-value">'+money(spent(c.id))+' / '+money(c.budget)+'</span><span class="spotlight-track"><i style="width:'+Math.min(100,spent(c.id)/c.budget*100)+'%;--spot:'+esc(c.color)+'"></i></span></div>').join('');
-    $('#debtCount').textContent=p.debts.length;$('#todayGreeting').textContent=today.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}).toUpperCase();
-    if(view==='activity')renderActivity();if(view==='budgets')renderBudgets();if(view==='debts')renderDebts();if(view==='reports')renderReports();if(view==='settings')renderSettings();
+    const p=profile(), s=sums(), lastDay=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
+    $('#profileName').textContent=p.name;$('.profile-avatar').textContent=initials(p.name);
+    $('#monthLabel').textContent=month.toLocaleDateString('en-US',{month:'short'})+' 1 – '+lastDay+', '+month.getFullYear();
+    $('#monthInput').value=keyMonth(month);
+    $('#incomeColumnTotal').textContent=money(s.income);
+    $('#walletColumnTotal').textContent=money(totalWallets());
+    $('#expenseColumnTotal').textContent=money(s.expense);
+    $('#incomeCategories').innerHTML=cats('income').filter(c=>!c.parentId).map(categoryTile).join('')||'<p class="grid-empty">Add an income source</p>';
+    $('#expenseCategories').innerHTML=cats('expense').filter(c=>!c.parentId).map(categoryTile).join('')||'<p class="grid-empty">Add an expense category</p>';
+    $('#walletList').innerHTML=p.wallets.map(w=>'<button class="wallet-card" type="button" draggable="true" data-wallet-id="'+esc(w.id)+'" aria-label="'+esc(w.name)+', '+esc(money(w.balance))+'"><span class="wallet-icon" style="background:'+esc(w.color)+'">'+esc(w.icon)+'</span><span class="wallet-name">'+esc(w.name)+'</span><strong class="wallet-balance">'+money(w.balance)+'</strong></button>').join('')||'<p class="grid-empty">Add an account</p>';
+    if(view==='activity')renderActivity();
+    if(view==='reports'){renderReports();renderBudgets();renderDebts();setReportPanels()}
+    if(view==='settings')renderSettings();
   }
   function categoryTile(c){
-    const b=Number(c.budget||0), s=spent(c.id), children=profile().categories.filter(x=>x.parentId===c.id).length;
-    const desc=c.type==='income'?'income source':b?money(s)+' spent':'spending';
-    return '<article class="category-card" draggable="true" data-category-id="'+esc(c.id)+'" data-type="'+c.type+'" tabindex="0"><span class="category-icon" style="background:'+esc(c.color)+'20;color:'+esc(c.color)+'">'+esc(c.icon)+'</span><span class="category-info"><strong>'+esc(c.name)+(children?'<span class="nested-count">'+children+'</span>':'')+'</strong><small>'+desc+'</small>'+(b?'<span class="category-track"><i style="width:'+Math.min(s/b*100,100)+'%;--cat-color:'+esc(c.color)+'"></i></span>':'')+'</span><span class="category-amount">'+(b?Math.max(0,Math.round((b-s)/1000))+'k left':'↗')+(b?'<small>of '+Math.round(b/1000)+'k</small>':'')+'</span></article>';
+    const b=Number(c.budget||0), amount=categoryTotal(c.id,c.type), children=profile().categories.filter(x=>x.parentId===c.id).length;
+    return '<button class="category-card" type="button" draggable="true" data-category-id="'+esc(c.id)+'" data-type="'+c.type+'" aria-label="'+esc(c.name)+', '+esc(money(amount))+'"><span class="category-icon" style="background:'+esc(c.color)+'20;color:'+esc(c.color)+'">'+esc(c.icon)+'</span><span class="category-name">'+esc(c.name)+(children?'<span class="nested-count">'+children+'</span>':'')+'</span><strong class="category-amount">'+money(amount)+'</strong>'+(b?'<small class="category-budget">of '+money(b)+' limit</small>':'')+'</button>';
+  }
+  function categoryTotal(id,type){
+    const ids=new Set([id]);let changed=true;
+    while(changed){changed=false;profile().categories.forEach(c=>{if(c.parentId&&ids.has(c.parentId)&&!ids.has(c.id)){ids.add(c.id);changed=true}})}
+    return transactions().filter(t=>t.type===type&&ids.has(t.categoryId)).reduce((n,t)=>n+t.amount,0);
+  }
+  function setReportPanels(){
+    $$('[data-report-panel]').forEach(p=>{const active=p.dataset.reportPanel===reportSection;p.classList.toggle('active',active);p.hidden=!active});
+    $$('.report-tab').forEach(b=>b.classList.toggle('active',b.dataset.reportSection===reportSection));
   }
   function setView(next){
-    view=next;$$('.view').forEach(v=>v.classList.toggle('active',v.id===next+'View'));$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===next));
-    $('#pageTitle').textContent=({overview:'Overview',activity:'Activity',reports:'Reports',budgets:'Budgets',debts:'Debts',settings:'Settings'})[next]||'Overview';$('.sidebar').classList.remove('open');render();window.scrollTo(0,0);
+    if(next==='budgets'||next==='debts'){reportSection=next;next='reports'}
+    view=next;$$('.view').forEach(v=>v.classList.toggle('active',v.id===next+'View'));
+    $$('.nav-item').forEach(b=>{const active=b.dataset.view===next;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+    document.title='Tally — '+({overview:'Dashboard',activity:'History',reports:'Report',settings:'Settings'})[next];
+    render();window.scrollTo(0,0);
+  }
+  function setReportSection(next){
+    reportSection=next;
+    if(view!=='reports')setView('reports');else{renderReports();renderBudgets();renderDebts();setReportPanels();window.scrollTo(0,0)}
   }
   function openModal(title,html,wide){
     $('#modalTitle').textContent=title;$('#modal').classList.toggle('wide',!!wide);$('#modalBody').innerHTML=html;$('#modalBackdrop').hidden=false;document.body.style.overflow='hidden';
@@ -246,7 +263,7 @@
   }
   function walletForm(id){
     const old=id&&wallet(id);icon=old&&old.icon||'💳';color=old&&old.color||'#d8eee2';
-    return '<form id="walletForm" data-id="'+(id||'')+'"><div class="form-field"><label>Wallet name</label><input name="name" required value="'+esc(old&&old.name||'')+'" placeholder="e.g. Travel savings"></div><div class="form-field"><label>Icon</label><div class="icon-options">'+iconSet.map(i=>'<button class="icon-option '+(icon===i?'selected':'')+'" type="button" data-icon="'+i+'">'+i+'</button>').join('')+'</div></div><div class="form-field"><label>Current balance</label><input name="balance" type="number" required value="'+(old?old.balance:0)+'"></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Save wallet</button></div></form>';
+    return '<form id="walletForm" data-id="'+(id||'')+'"><div class="form-field"><label>Account name</label><input name="name" required value="'+esc(old&&old.name||'')+'" placeholder="e.g. Travel savings"></div><div class="form-field"><label>Icon</label><div class="icon-options">'+iconSet.map(i=>'<button class="icon-option '+(icon===i?'selected':'')+'" type="button" data-icon="'+i+'">'+i+'</button>').join('')+'</div></div><div class="form-field"><label>Color</label><div class="color-options">'+colors.map(c=>'<button class="color-option '+(color===c?'selected':'')+'" type="button" style="background:'+c+'" data-color="'+c+'"></button>').join('')+'</div></div><div class="form-field"><label>Current balance</label><input name="balance" type="number" required value="'+(old?old.balance:0)+'"></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Save account</button></div></form>';
   }
   function openDebt(){
     openModal('Add a debt','<form id="debtForm"><div class="form-field"><label>Who or what?</label><input name="name" required placeholder="A person or loan"></div><div class="form-grid"><div class="form-field"><label>Direction</label><select name="direction"><option value="owed_to_me">They owe me</option><option value="owed_by_me">I owe them</option></select></div><div class="form-field"><label>Remaining amount</label><input name="amount" type="number" min="1" required></div></div><div class="form-field"><label>Note · optional</label><input name="note" placeholder="A little context"></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Save debt</button></div></form>');
@@ -264,25 +281,25 @@
   }
   document.addEventListener('click',(e)=>{
     const n=e.target.closest('[data-view]');if(n){setView(n.dataset.view);return}
+    const reportTab=e.target.closest('[data-report-section]');if(reportTab){setReportSection(reportTab.dataset.reportSection);return}
     const go=e.target.closest('[data-go]');if(go){setView(go.dataset.go);return}
     const addc=e.target.closest('[data-add-category]');if(addc){openModal('Add a category',categoryForm(addc.dataset.addCategory));return}
     const ct=e.target.closest('.category-card');if(ct){openTransaction(ct.dataset.type,ct.dataset.categoryId);return}
     const ec=e.target.closest('[data-edit-category]');if(ec){const existing=cat(ec.dataset.editCategory);openModal('Edit category',categoryForm(existing&&existing.type||'expense',ec.dataset.editCategory));return}
-    if(e.target.closest('#newTransaction,#activityAdd')){openTransaction('expense');return}
-    if(e.target.closest('#addWallet,#addWalletRow')){openModal('Add a wallet',walletForm());return}
+    if(e.target.closest('#activityAdd')){openTransaction('expense');return}
+    if(e.target.closest('#addWallet')){openModal('Add an account',walletForm());return}
     const wc=e.target.closest('.wallet-card');if(wc){openModal('Wallet',walletForm(wc.dataset.walletId));return}
     if(e.target.closest('#prevMonth')){month=new Date(month.getFullYear(),month.getMonth()-1,1);render();return}
     if(e.target.closest('#nextMonth')){month=new Date(month.getFullYear(),month.getMonth()+1,1);render();return}
     if(e.target.closest('#themeToggle,#themeSetting')){state.theme=state.theme==='dark'?'light':'dark';document.body.classList.toggle('dark',state.theme==='dark');save();renderSettings();return}
     if(e.target.closest('#addDebt')){openDebt();return}
     const debt=e.target.closest('[data-debt-action]');if(debt){const d=profile().debts.find(x=>x.id===debt.dataset.debtAction);if(d)openModal('Update balance','<form id="paymentForm" data-id="'+d.id+'"><p style="font-size:11px;color:#78838b">Current balance: '+money(d.amount)+'</p><div class="form-field"><label>Amount paid or received</label><input name="amount" type="number" min="1" max="'+d.amount+'" required></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Update balance</button></div></form>');return}
-    if(e.target.closest('#budgetEdit')){setView('budgets');return}
-    if(e.target.closest('#exportCsv,#settingsExport')){exportCsv();return}
+    if(e.target.closest('#exportCsv')){exportCsv();return}
     if(e.target.closest('#addProfile')){openModal('Add a profile','<form id="profileForm"><div class="form-field"><label>Profile name</label><input name="name" required placeholder="e.g. My household"></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Create profile</button></div></form>');return}
     if(e.target.closest('[data-auth-action="signup"]')){signUp();return}
     if(e.target.closest('#syncNow')){syncToCloud();return}
     if(e.target.closest('#signOut')){if(supabaseClient)supabaseClient.auth.signOut().then(({error})=>{if(error)throw error;cloudUser=null;updateAccountUI('Signed out. Your browser copy remains saved on this device.');toast('Signed out')}).catch(error=>updateAccountUI('Sign-out failed. '+(error.message||''),'error'));return}
-    if(e.target.closest('#profileSwitch,#userButton')){openModal('Your profiles','<div class="profile-picker">'+state.profiles.map(p=>'<button class="profile-picker-option" type="button" data-switch-profile="'+p.id+'"><span class="profile-avatar">'+esc(initials(p.name))+'</span><span><strong>'+esc(p.name)+'</strong><small>'+(p.id===state.current?'Current profile':'Personal profile')+'</small></span><span class="profile-picker-check">'+(p.id===state.current?'✓':'')+'</span></button>').join('')+'<div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Close</button><button type="button" class="button button-primary" id="addProfile">＋ Add a profile</button></div></div>');return}
+    if(e.target.closest('#profileSwitch')){openModal('Your profiles','<div class="profile-picker">'+state.profiles.map(p=>'<button class="profile-picker-option" type="button" data-switch-profile="'+p.id+'"><span class="profile-avatar">'+esc(initials(p.name))+'</span><span><strong>'+esc(p.name)+'</strong><small>'+(p.id===state.current?'Current profile':'Personal profile')+'</small></span><span class="profile-picker-check">'+(p.id===state.current?'✓':'')+'</span></button>').join('')+'<div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Close</button><button type="button" class="button button-primary" id="addProfile">＋ Add a profile</button></div></div>');return}
     if(e.target.closest('#manageCategories')){openModal('Add or edit categories','<div class="manage-cats">'+['income','expense'].map(t=>'<h3 style="font:600 10px Manrope;color:#87918d;margin:14px 0 6px">'+(t==='income'?'INCOME':'EXPENSES')+'</h3>'+cats(t).map(c=>'<div class="profile-row"><span class="category-icon">'+esc(c.icon)+'</span><strong>'+esc(c.name)+'</strong><button class="budget-edit-btn" data-edit-category="'+c.id+'">Edit</button></div>').join('')+'<button class="button button-outline" data-add-category="'+t+'">＋ Add '+t+' category</button>').join('')+'</div>',true);return}
     if(e.target.closest('#closeModal,[data-cancel]')){closeModal();return}
     const tab=e.target.closest('[data-modal-type]');if(tab){openModal(tab.dataset.modalType==='transfer'?'Move money':'New transaction',transactionForm(tab.dataset.modalType));return}
@@ -312,11 +329,32 @@
     if(f.id==='paymentForm'){const d=p.debts.find(x=>x.id===f.dataset.id);if(d){d.amount=Math.max(0,d.amount-Number(fd.get('amount')));if(!d.amount)p.debts=p.debts.filter(x=>x.id!==d.id)}save();closeModal();render();toast('Debt balance updated');return}
     if(f.id==='profileForm'){const p2={id:uid(),name:fd.get('name').trim(),currency:'KZT',categories:[],wallets:[],transactions:[],debts:[]};state.profiles.push(p2);state.current=p2.id;save();closeModal();render();toast('Profile created');return}
   });
-  document.addEventListener('dragstart',(e)=>{const c=e.target.closest('.category-card'),w=e.target.closest('.wallet-card');if(c)e.dataTransfer.setData('text/plain',JSON.stringify({kind:'category',type:c.dataset.type,id:c.dataset.categoryId}));else if(w)e.dataTransfer.setData('text/plain',JSON.stringify({kind:'wallet',id:w.dataset.walletId}))});
-  const drop=$('#dropHint');drop.addEventListener('dragover',(e)=>{e.preventDefault();drop.classList.add('drag-over')});drop.addEventListener('dragleave',()=>drop.classList.remove('drag-over'));drop.addEventListener('drop',(e)=>{e.preventDefault();drop.classList.remove('drag-over');try{const x=JSON.parse(e.dataTransfer.getData('text/plain'));if(x.kind==='category')openTransaction(x.type,x.id)}catch(_){}});
-  function sortable(listId,itemSelector,kind,type){const host=$('#'+listId);host.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('text/plain'))e.preventDefault()});host.addEventListener('drop',e=>{e.preventDefault();const target=e.target.closest(itemSelector);if(!target)return;try{const drag=JSON.parse(e.dataTransfer.getData('text/plain'));if(drag.kind!==kind||(type&&drag.type!==type)||drag.id===target.dataset.categoryId&&kind==='category'||drag.id===target.dataset.walletId&&kind==='wallet')return;const items=kind==='wallet'?profile().wallets:profile().categories,from=items.findIndex(x=>x.id===drag.id),to=items.findIndex(x=>x.id===(kind==='wallet'?target.dataset.walletId:target.dataset.categoryId));if(from<0||to<0)return;const moved=items.splice(from,1)[0];items.splice(to,0,moved);save();render() }catch(_){}})}
-  sortable('incomeCategories','.category-card','category','income');sortable('expenseCategories','.category-card','category','expense');sortable('walletList','.wallet-card','wallet');
+  document.addEventListener('dragstart',(e)=>{
+    const c=e.target.closest('.category-card'),w=e.target.closest('.wallet-card');
+    if(c){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',JSON.stringify({kind:'category',type:c.dataset.type,id:c.dataset.categoryId}))}
+    else if(w){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',JSON.stringify({kind:'wallet',id:w.dataset.walletId}))}
+  });
+  document.addEventListener('dragover',(e)=>{const target=e.target.closest('.category-card,.wallet-card');if(target&&e.dataTransfer.types.includes('text/plain')){e.preventDefault();target.classList.add('drop-active')}});
+  document.addEventListener('dragleave',(e)=>{const target=e.target.closest('.category-card,.wallet-card');if(target&&!target.contains(e.relatedTarget))target.classList.remove('drop-active')});
+  document.addEventListener('drop',(e)=>{
+    const targetCategory=e.target.closest('.category-card'),targetWallet=e.target.closest('.wallet-card');
+    const target=targetCategory||targetWallet;if(!target)return;
+    e.preventDefault();target.classList.remove('drop-active');
+    try{
+      const drag=JSON.parse(e.dataTransfer.getData('text/plain'));
+      if(targetWallet&&drag.kind==='category'){openTransaction(drag.type,drag.id,targetWallet.dataset.walletId);return}
+      if(targetCategory&&drag.kind==='wallet'){openTransaction(targetCategory.dataset.type,targetCategory.dataset.categoryId,drag.id);return}
+      const sameKind=targetCategory&&drag.kind==='category'&&drag.type===targetCategory.dataset.type||targetWallet&&drag.kind==='wallet';
+      if(!sameKind)return;
+      const isWallet=!!targetWallet,items=isWallet?profile().wallets:profile().categories;
+      const targetId=isWallet?targetWallet.dataset.walletId:targetCategory.dataset.categoryId;
+      const from=items.findIndex(x=>x.id===drag.id),to=items.findIndex(x=>x.id===targetId);
+      if(from<0||to<0||from===to)return;
+      const moved=items.splice(from,1)[0];items.splice(to,0,moved);save();render();
+    }catch(_){}
+  });
   $('#activitySearch').addEventListener('input',renderActivity);$('#typeFilter').addEventListener('change',renderActivity);$('#reportPeriod').addEventListener('change',renderReports);
+  $('#monthInput').addEventListener('change',(e)=>{const parts=e.target.value.split('-').map(Number);if(parts.length===2&&parts[0]&&parts[1]){month=new Date(parts[0],parts[1]-1,1);render()}});
   $('#currencySetting').addEventListener('change',(e)=>{profile().currency=e.target.value;save();render();toast('Currency updated')});
   $('#importCsv').addEventListener('change',(e)=>{
     const file=e.target.files&&e.target.files[0];if(!file)return;
@@ -328,7 +366,6 @@
     }).catch(()=>toast('Could not read the CSV'));e.target.value='';
   });
   $('#modalBackdrop').addEventListener('click',(e)=>{if(e.target.id==='modalBackdrop')closeModal()});
-  $('#menuButton').addEventListener('click',()=>$('.sidebar').classList.toggle('open'));
-  document.addEventListener('keydown',(e)=>{if(e.key==='Escape')closeModal();if(e.key==='Enter'&&e.target.matches('.category-card'))e.target.click()});
+  document.addEventListener('keydown',(e)=>{if(e.key==='Escape')closeModal()});
   document.body.classList.toggle('dark',state.theme==='dark');render();updateAccountUI('Connecting to Supabase…');initializeSupabase();
 })();

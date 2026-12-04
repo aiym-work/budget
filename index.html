@@ -2,83 +2,150 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f8fa">
-  <meta name="description" content="A calm, simple view of your money.">
-  <title>Tally — your money, in view</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f8f5">
+  <meta name="description" content="A simple view of your money.">
+  <title>Tally — personal finance</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar" id="sidebar">
-      <a class="brand" href="#overview" aria-label="Tally home"><span class="brand-mark"><i></i><i></i><i></i></span><span>Tally</span></a>
-      <button class="profile-switch" id="profileSwitch" type="button"><span class="profile-avatar">A</span><span class="profile-copy"><strong id="profileName">Aida's home</strong><small>Personal profile</small></span><span class="chevron">⌄</span></button>
-      <nav class="main-nav" aria-label="Main navigation">
-        <p class="nav-label">YOUR MONEY</p>
-        <button class="nav-item active" data-view="overview"><span class="nav-icon">◫</span>Overview</button>
-        <button class="nav-item" data-view="activity"><span class="nav-icon">↕</span>Activity</button>
-        <button class="nav-item" data-view="reports"><span class="nav-icon">⌁</span>Reports</button>
-        <button class="nav-item" data-view="budgets"><span class="nav-icon">◷</span>Budgets</button>
-        <button class="nav-item" data-view="debts"><span class="nav-icon">⇄</span>Debts <span class="nav-count" id="debtCount">2</span></button>
-        <p class="nav-label nav-label-later">PREFERENCES</p>
-        <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span>Settings</button>
-      </nav>
-      <div class="sidebar-bottom">
-        <div class="sync-chip"><span class="sync-dot"></span><span><strong>Saved on this device</strong><small>Private · local storage</small></span></div>
-        <button class="sidebar-help" id="helpButton"><span>?</span> How Tally works</button>
+    <header class="app-header">
+      <a class="brand" href="#dashboard" aria-label="Tally dashboard">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>Tally</span>
+      </a>
+      <div class="header-actions">
+        <button class="profile-switch" id="profileSwitch" type="button" aria-label="Switch profile">
+          <span class="profile-avatar">A</span>
+          <span class="profile-name" id="profileName">Aida's home</span>
+          <span class="chevron" aria-hidden="true">⌄</span>
+        </button>
+        <button class="icon-button theme-toggle" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle theme">◐</button>
       </div>
-    </aside>
+    </header>
 
-    <main class="main-content">
-      <header class="topbar">
-        <div class="breadcrumbs"><span>My finances</span><span class="crumb-slash">/</span><strong id="pageTitle">Overview</strong></div>
-        <div class="top-actions">
-          <button class="icon-button mobile-menu" id="menuButton" aria-label="Open menu">☰</button>
-          <button class="icon-button theme-quick" id="themeToggle" aria-label="Toggle color theme" title="Toggle theme">◐</button>
-          <button class="button button-primary new-transaction" id="newTransaction"><span>＋</span> New transaction</button>
-          <button class="user-button" id="userButton" aria-label="Profile settings"><span class="user-initial">A</span><span class="chevron">⌄</span></button>
+    <main class="main-content" id="mainContent">
+      <section class="view active dashboard-view" id="overviewView" aria-labelledby="dashboardTitle">
+        <div class="dashboard-toolbar">
+          <h1 id="dashboardTitle">Dashboard</h1>
+          <div class="date-range" aria-label="Choose month range">
+            <button class="range-arrow" id="prevMonth" type="button" aria-label="Previous month">‹</button>
+            <label class="range-label">
+              <span id="monthLabel">Dec 1 – 31, 2026</span>
+              <input id="monthInput" type="month" aria-label="Select month">
+              <span class="range-caret" aria-hidden="true">⌄</span>
+            </label>
+            <button class="range-arrow" id="nextMonth" type="button" aria-label="Next month">›</button>
+          </div>
         </div>
-      </header>
-
-      <section class="view active" id="overviewView">
-        <div class="page-heading">
-          <div><p class="eyebrow" id="todayGreeting">TUESDAY, DECEMBER 3</p><h1>Your money, in view.</h1><p class="heading-subtitle">A little clarity for every day.</p></div>
-          <div class="month-picker"><button class="month-arrow" id="prevMonth" aria-label="Previous month">‹</button><button class="month-current" id="monthLabel">December 2026 <span>⌄</span></button><button class="month-arrow" id="nextMonth" aria-label="Next month">›</button></div>
-        </div>
-
-        <div class="summary-row">
-          <article class="summary-card balance-card"><div class="summary-top"><span>Available across wallets</span><span class="summary-icon">✳</span></div><strong id="totalBalance">₸ 583,500</strong><small><span class="positive" id="balanceTrend">↑ 8.4%</span> from last month</small></article>
-          <article class="summary-card"><div class="summary-top"><span>Income this month</span><span class="summary-icon income-mini">↙</span></div><strong class="income-total" id="totalIncome">₸ 565,000</strong><small id="incomeSub">Across 2 income sources</small></article>
-          <article class="summary-card"><div class="summary-top"><span>Spent this month</span><span class="summary-icon expense-mini">↗</span></div><strong id="totalSpent">₸ 181,450</strong><small id="spendSub">of ₸ 305,000 monthly budget</small><div class="summary-progress"><span id="spendProgress"></span></div></article>
-        </div>
-
-        <div class="board-toolbar"><div><h2>Your money board</h2><p>Drag to quick-add or reorder categories. Select one to add.</p></div><button class="button button-quiet" id="manageCategories">＋ <span>Manage</span></button></div>
-        <div class="drop-hint" id="dropHint"><span class="drop-spark">✧</span><span><strong>Quick add</strong> <span>Drag any category here to start a transaction</span></span><span class="drop-arrow">↓</span></div>
 
         <div class="money-board" id="moneyBoard">
-          <section class="board-column income-column" aria-labelledby="incomeHeading"><div class="column-heading"><div class="column-title"><span class="column-mark mark-income">↙</span><h3 id="incomeHeading">Income</h3></div><button class="add-small" data-add-category="income" aria-label="Add income category">＋</button></div><div class="column-total" id="incomeColumnTotal">₸ 565,000 <small>this month</small></div><div class="category-list" id="incomeCategories"></div><button class="add-row" data-add-category="income">＋ Add income source</button></section>
-          <section class="board-column wallet-column" aria-labelledby="walletHeading"><div class="column-heading"><div class="column-title"><span class="column-mark mark-wallet">◉</span><h3 id="walletHeading">Wallets</h3></div><button class="add-small" id="addWallet" aria-label="Add wallet">＋</button></div><div class="column-total" id="walletColumnTotal">₸ 583,500 <small>available</small></div><div class="wallet-list" id="walletList"></div><button class="add-row" id="addWalletRow">＋ Add a wallet</button></section>
-          <section class="board-column expense-column" aria-labelledby="expenseHeading"><div class="column-heading"><div class="column-title"><span class="column-mark mark-expense">↗</span><h3 id="expenseHeading">Expenses</h3></div><button class="add-small" data-add-category="expense" aria-label="Add expense category">＋</button></div><div class="column-total" id="expenseColumnTotal">₸ 181,450 <small>this month</small></div><div class="category-list" id="expenseCategories"></div><button class="add-row" data-add-category="expense">＋ Add spending category</button></section>
-        </div>
+          <section class="board-section income-section" aria-labelledby="incomeHeading">
+            <div class="section-heading">
+              <div class="section-heading-copy"><h2 id="incomeHeading">Income</h2><span class="section-total" id="incomeColumnTotal">₸ 0</span></div>
+              <button class="add-button" data-add-category="income" type="button" aria-label="Add income category">＋</button>
+            </div>
+            <div class="category-grid" id="incomeCategories" aria-label="Income sources"></div>
+          </section>
 
-        <div class="bottom-grid"><section class="panel recent-panel"><div class="panel-heading"><div><h2>Recent activity</h2><p>Your latest money moves</p></div><button class="text-link" data-go="activity">See all <span>→</span></button></div><div class="transaction-list" id="recentTransactions"></div></section><section class="panel budget-panel"><div class="panel-heading"><div><h2>Budget check-in</h2><p>A gentle look at this month</p></div><button class="text-link" data-go="budgets">View budgets <span>→</span></button></div><div class="budget-spotlight" id="budgetSpotlight"></div></section></div>
-        <footer class="footer-note"><span>Made for real life.</span><span id="storageFootnote">Saved on this device <span class="lock">♢</span></span></footer>
+          <section class="board-section accounts-section" aria-labelledby="accountsHeading">
+            <div class="section-heading">
+              <div class="section-heading-copy"><h2 id="accountsHeading">Accounts</h2><span class="section-total" id="walletColumnTotal">₸ 0</span></div>
+              <button class="add-button" id="addWallet" type="button" aria-label="Add account">＋</button>
+            </div>
+            <div class="wallet-grid" id="walletList" aria-label="Accounts"></div>
+          </section>
+
+          <section class="board-section expenses-section" aria-labelledby="expensesHeading">
+            <div class="section-heading">
+              <div class="section-heading-copy"><h2 id="expensesHeading">Expenses</h2><span class="section-total" id="expenseColumnTotal">₸ 0</span></div>
+              <button class="add-button" data-add-category="expense" type="button" aria-label="Add expense category">＋</button>
+            </div>
+            <div class="category-grid" id="expenseCategories" aria-label="Expense categories"></div>
+          </section>
+        </div>
+        <p class="drag-hint">Drag a category onto an account, or an account onto a category, to start a transaction.</p>
       </section>
 
-      <section class="view" id="activityView"><div class="page-heading compact-heading"><div><p class="eyebrow">YOUR MONEY, DAY BY DAY</p><h1>Activity</h1><p class="heading-subtitle">Every little move, all in one place.</p></div><button class="button button-primary" id="activityAdd">＋ New transaction</button></div><section class="panel activity-panel"><div class="activity-tools"><label class="searchbox"><span>⌕</span><input id="activitySearch" placeholder="Search transactions" aria-label="Search transactions"></label><select id="typeFilter" aria-label="Filter transaction type"><option value="all">All activity</option><option value="expense">Expenses</option><option value="income">Income</option><option value="transfer">Transfers</option></select><button class="button button-outline" id="exportCsv">↓ Export CSV</button><label class="button button-outline import-button">↑ Import CSV<input type="file" id="importCsv" accept=".csv,text/csv" hidden></label></div><div id="activityList"></div></section></section>
+      <section class="view history-view" id="activityView" aria-labelledby="historyTitle">
+        <div class="page-heading">
+          <div><h1 id="historyTitle">History</h1><p>Transactions across all your dates.</p></div>
+          <button class="add-button page-add" id="activityAdd" type="button" aria-label="New transaction">＋</button>
+        </div>
+        <section class="history-panel" aria-label="Transaction history">
+          <div class="activity-tools">
+            <label class="searchbox"><span aria-hidden="true">⌕</span><input id="activitySearch" placeholder="Search history" aria-label="Search transactions"></label>
+            <select id="typeFilter" aria-label="Filter transaction type">
+              <option value="all">All</option><option value="expense">Expenses</option><option value="income">Income</option><option value="transfer">Transfers</option>
+            </select>
+            <button class="button button-outline" id="exportCsv" type="button">Export CSV</button>
+            <label class="button button-outline import-button">Import CSV<input type="file" id="importCsv" accept=".csv,text/csv" hidden></label>
+          </div>
+          <div id="activityList" class="activity-list"></div>
+        </section>
+      </section>
 
-      <section class="view" id="reportsView"><div class="page-heading compact-heading"><div><p class="eyebrow">THE BIGGER PICTURE</p><h1>Reports</h1><p class="heading-subtitle">Patterns that help make sense of your money.</p></div><select class="period-select" id="reportPeriod" aria-label="Report period"><option value="month">This month</option><option value="six">Last 6 months</option></select></div><div class="report-kpis" id="reportKpis"></div><div class="reports-grid"><section class="panel chart-panel"><div class="panel-heading"><div><h2>Money over time</h2><p>Income compared with spending</p></div><div class="chart-legend"><span><i class="legend-income"></i>Income</span><span><i class="legend-expense"></i>Spending</span></div></div><div class="line-chart" id="lineChart"></div></section><section class="panel chart-panel"><div class="panel-heading"><div><h2>Where it goes</h2><p>Spending by category</p></div></div><div id="categoryChart"></div></section></div><section class="panel report-detail"><div class="panel-heading"><div><h2>Category details</h2><p>Compared with your monthly limits</p></div><button class="text-link" data-go="budgets">Edit budgets →</button></div><div id="reportCategoryDetails"></div></section></section>
+      <section class="view report-view" id="reportsView" aria-labelledby="reportTitle">
+        <div class="page-heading report-heading">
+          <div><h1 id="reportTitle">Report</h1><p>Income, spending, budgets, and balances.</p></div>
+          <select class="period-select" id="reportPeriod" aria-label="Report period"><option value="month">This month</option><option value="six">Last 6 months</option></select>
+        </div>
+        <nav class="report-tabs" aria-label="Report sections">
+          <button class="report-tab active" type="button" data-report-section="overview">Overview</button>
+          <button class="report-tab" type="button" data-report-section="budgets">Budgets</button>
+          <button class="report-tab" type="button" data-report-section="debts">Debts</button>
+        </nav>
+        <section class="report-panel active" id="reportOverviewPanel" data-report-panel="overview">
+          <div class="report-kpis" id="reportKpis"></div>
+          <div class="reports-grid">
+            <section class="panel chart-panel">
+              <div class="panel-heading"><div><h2>Money over time</h2><p>Income compared with spending</p></div><div class="chart-legend"><span><i class="legend-income"></i>Income</span><span><i class="legend-expense"></i>Spending</span></div></div>
+              <div class="line-chart" id="lineChart"></div>
+            </section>
+            <section class="panel chart-panel">
+              <div class="panel-heading"><div><h2>Where it goes</h2><p>Spending by category</p></div></div>
+              <div id="categoryChart"></div>
+            </section>
+          </div>
+          <section class="panel report-detail"><div class="panel-heading"><div><h2>Category details</h2><p>Spending compared with monthly limits</p></div><button class="text-link" type="button" data-report-section="budgets">Edit budgets</button></div><div id="reportCategoryDetails"></div></section>
+        </section>
+        <section class="report-panel" id="budgetsView" data-report-panel="budgets" hidden>
+          <div class="report-module-heading"><h2>Category budgets</h2><span>Monthly limits</span></div>
+          <div class="budget-summary" id="budgetSummary"></div>
+          <section class="panel budgets-list-panel"><div class="panel-heading"><div><h2>Spending limits</h2><p>Set or adjust a limit for any expense category.</p></div></div><div id="budgetsList"></div></section>
+        </section>
+        <section class="report-panel" id="debtsView" data-report-panel="debts" hidden>
+          <div class="report-module-heading"><div><h2>Debt tracking</h2><span>Balances to repay or collect</span></div><button class="button button-outline" id="addDebt" type="button">＋ Add debt</button></div>
+          <div class="debt-overview" id="debtOverview"></div>
+          <section class="panel debts-panel"><div class="panel-heading"><div><h2>Open balances</h2><p>Update a balance as you make progress.</p></div></div><div id="debtsList"></div></section>
+        </section>
+      </section>
 
-      <section class="view" id="budgetsView"><div class="page-heading compact-heading"><div><p class="eyebrow">SPEND WITH INTENTION</p><h1>Budgets</h1><p class="heading-subtitle">Flexible guideposts for the things you care about.</p></div><button class="button button-outline" id="budgetEdit">Edit category limits</button></div><div class="budget-summary" id="budgetSummary"></div><section class="panel budgets-list-panel"><div class="panel-heading"><div><h2>Monthly limits</h2><p>Set a limit on any spending category. Nothing is locked in.</p></div></div><div id="budgetsList"></div></section></section>
-
-      <section class="view" id="debtsView"><div class="page-heading compact-heading"><div><p class="eyebrow">KEEP THE WHOLE PICTURE</p><h1>Debts</h1><p class="heading-subtitle">Money owed to you and balances to pay back.</p></div><button class="button button-primary" id="addDebt">＋ Add debt</button></div><div class="debt-overview" id="debtOverview"></div><section class="panel debts-panel"><div class="panel-heading"><div><h2>Open balances</h2><p>Update a balance as you make progress.</p></div></div><div id="debtsList"></div></section></section>
-
-      <section class="view" id="settingsView"><div class="page-heading compact-heading"><div><p class="eyebrow">MAKE IT YOURS</p><h1>Settings</h1><p class="heading-subtitle">A few small choices to make Tally feel like home.</p></div></div><div class="settings-layout"><section class="panel settings-panel"><h2>Appearance</h2><p>Choose the look that feels right.</p><div class="setting-row"><div><strong>Color theme</strong><small>Switch between light and dark</small></div><button class="toggle-control" id="themeSetting"><span class="toggle-knob"></span><span id="themeLabel">Light</span></button></div></section><section class="panel settings-panel"><h2>Money &amp; currency</h2><p>Pick how amounts appear in this profile.</p><label class="setting-row"><span><strong>Display currency</strong><small>Kazakhstani tenge is the default</small></span><select id="currencySetting"><option value="KZT">KZT · ₸ Tenge</option><option value="USD">USD · $ US dollar</option><option value="EUR">EUR · € Euro</option><option value="GBP">GBP · £ Pound</option><option value="RUB">RUB · ₽ Ruble</option><option value="TRY">TRY · ₺ Lira</option><option value="JPY">JPY · ¥ Yen</option></select></label></section><section class="panel settings-panel"><h2>Your profiles</h2><p>Keep different parts of life in separate spaces.</p><div id="profileList"></div><button class="button button-outline" id="addProfile">＋ Add a profile</button></section><section class="panel settings-panel"><h2>Account &amp; sync</h2><p>Sign in to keep your finances available across your devices.</p><div class="sync-status" id="syncStatus" role="status" aria-live="polite">Preparing secure sync…</div><form id="authForm"><div class="form-field"><label for="authEmail">Email address</label><input id="authEmail" name="email" type="email" autocomplete="username" required placeholder="you@example.com"></div><div class="form-field"><label for="authPassword">Password</label><input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="8" required placeholder="At least 8 characters"></div><div class="auth-actions"><button class="button button-primary" type="submit">Sign in</button><button class="button button-outline" type="button" data-auth-action="signup">Create free account</button></div></form><div id="signedInActions" hidden><p id="signedInLabel" class="signed-in-label"></p><div class="auth-actions"><button class="button button-outline" id="syncNow" type="button">↻ Sync now</button><button class="button button-outline" id="signOut" type="button">Sign out</button></div></div><div class="data-note"><span>◉</span><span><strong>Stored on this device until you connect</strong><small>Sign in to sync securely. No ads or paid plan.</small></span></div><button class="button button-outline" id="settingsExport">↓ Export transactions as CSV</button></section></div></section>
+      <section class="view settings-view" id="settingsView" aria-labelledby="settingsTitle">
+        <div class="page-heading"><div><h1 id="settingsTitle">Settings</h1><p>Profiles, categories, and app preferences.</p></div></div>
+        <div class="settings-layout">
+          <section class="panel settings-panel"><h2>Appearance</h2><div class="setting-row"><div><strong>Color theme</strong><small>Light or dark</small></div><button class="toggle-control" id="themeSetting" type="button"><span class="toggle-knob"></span><span id="themeLabel">Light</span></button></div></section>
+          <section class="panel settings-panel"><h2>Money &amp; currency</h2><label class="setting-row"><span><strong>Display currency</strong><small>Kazakhstani tenge by default</small></span><select id="currencySetting"><option value="KZT">KZT · ₸</option><option value="USD">USD · $</option><option value="EUR">EUR · €</option><option value="GBP">GBP · £</option><option value="RUB">RUB · ₽</option><option value="TRY">TRY · ₺</option><option value="JPY">JPY · ¥</option></select></label></section>
+          <section class="panel settings-panel"><div class="settings-panel-heading"><div><h2>Your profiles</h2><p>Separate spaces for different parts of life.</p></div><button class="button button-outline" id="addProfile" type="button">＋ Add</button></div><div id="profileList"></div></section>
+          <section class="panel settings-panel"><div class="settings-panel-heading"><div><h2>Categories</h2><p>Arrange, recolor, and edit your categories.</p></div><button class="button button-outline" id="manageCategories" type="button">Manage</button></div></section>
+          <section class="panel settings-panel sync-panel"><h2>Account &amp; sync</h2><p>Connect Supabase to keep your data across devices.</p><div class="sync-status" id="syncStatus" role="status" aria-live="polite">Preparing secure sync…</div><form id="authForm"><div class="auth-fields"><div class="form-field"><label for="authEmail">Email address</label><input id="authEmail" name="email" type="email" autocomplete="username" required placeholder="you@example.com"></div><div class="form-field"><label for="authPassword">Password</label><input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="8" required placeholder="At least 8 characters"></div></div><div class="auth-actions"><button class="button button-primary" type="submit">Sign in</button><button class="button button-outline" type="button" data-auth-action="signup">Create account</button></div></form><div id="signedInActions" hidden><p id="signedInLabel" class="signed-in-label"></p><div class="auth-actions"><button class="button button-outline" id="syncNow" type="button">Sync now</button><button class="button button-outline" id="signOut" type="button">Sign out</button></div></div><div class="sync-chip"><span class="sync-dot"></span><span><strong>Saved on this device</strong><small>Private · local storage</small></span></div><small id="storageFootnote" class="storage-footnote">Saved on this device</small></section>
+        </div>
+      </section>
     </main>
+
+    <nav class="bottom-nav" aria-label="Main navigation">
+      <div class="bottom-nav-inner">
+        <button class="nav-item active" type="button" data-view="overview" aria-current="page"><span class="nav-icon" aria-hidden="true">◫</span><span>Dashboard</span></button>
+        <button class="nav-item" type="button" data-view="activity"><span class="nav-icon" aria-hidden="true">↕</span><span>History</span></button>
+        <button class="nav-item" type="button" data-view="reports"><span class="nav-icon" aria-hidden="true">⌁</span><span>Report</span></button>
+        <button class="nav-item" type="button" data-view="settings"><span class="nav-icon" aria-hidden="true">⚙</span><span>Settings</span></button>
+      </div>
+    </nav>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <div class="modal-backdrop" id="modalBackdrop" hidden><section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-header"><div><p class="eyebrow" id="modalEyebrow">MONEY, MADE SIMPLE</p><h2 id="modalTitle">New transaction</h2></div><button class="close-button" id="closeModal" aria-label="Close dialog">×</button></div><div id="modalBody"></div></section></div>
+  <div class="modal-backdrop" id="modalBackdrop" hidden><section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-header"><div><p class="eyebrow" id="modalEyebrow">TALLY</p><h2 id="modalTitle">New transaction</h2></div><button class="close-button" id="closeModal" type="button" aria-label="Close dialog">×</button></div><div id="modalBody"></div></section></div>
   <script src="vendor/supabase.min.js"></script>
   <script src="./supabase-config.js"></script>
   <script src="app.js"></script>
