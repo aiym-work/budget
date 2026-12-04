@@ -362,3 +362,31 @@ body.dark .report-tab.active { box-shadow: 0 1px 4px rgba(0,0,0,.25); }
   .auth-fields { grid-template-columns: 1fr; gap: 0; }
   .detail-budget-row { grid-template-columns: 92px 1fr 80px; }
 }
+
+.report-export-footer { display: flex; justify-content: center; padding: 18px 0 8px; }
+.transaction-audit { display: block; margin-top: 2px; color: var(--muted); font-size: 8px; line-height: 1.4; }
+.household-subpanel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.household-member-count { color: var(--muted); font-size: 9px; white-space: nowrap; }
+.household-member-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.household-member { display: flex; align-items: center; gap: 7px; padding: 7px 9px; background: var(--soft); border-radius: 10px; }
+.household-member > span:last-child { display: grid; gap: 1px; }
+.household-member strong { font-size: 9px; }
+.household-member small { color: var(--muted); font-size: 8px; }
+.compact-settings-form { display: flex; align-items: end; gap: 8px; margin: 9px 0; }
+.compact-settings-form .form-field { flex: 1; margin: 0; }
+.compact-settings-form .button { flex: 0 0 auto; }
+.migration-copy { color: var(--muted); font-size: 11px; line-height: 1.6; }
+.migration-compare { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 14px 0; }
+.migration-compare > div { display: grid; align-content: start; gap: 6px; padding: 12px; background: var(--soft); border-radius: 12px; }
+.migration-compare strong { font-size: 10px; }
+.migration-compare small { color: var(--muted); font-size: 9px; line-height: 1.45; }
+.migration-compare .button { align-self: end; margin-top: 4px; }
+.invite-code { overflow-wrap: anywhere; padding: 12px; border-radius: 10px; background: var(--soft); font: 600 12px ui-monospace,monospace; user-select: all; }
+body.dark .household-subpanel { border-color: var(--line); }
+body.dark .household-member, body.dark .migration-compare > div, body.dark .invite-code { background: var(--soft); }
+@media (max-width: 560px) {
+  .compact-settings-form { align-items: stretch; flex-direction: column; }
+  .compact-settings-form .button { align-self: flex-start; }
+  .migration-compare { grid-template-columns: 1fr; }
+  .report-export-footer { padding-bottom: 15px; }
+}

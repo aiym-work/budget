@@ -3,7 +3,7 @@
   const KEY = 'tally-finance-v2';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
-  const uid = () => Math.random().toString(36).slice(2, 10);
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c==='x'?r:(r&3|8)).toString(16)}));
   const today = new Date();
   const date = (day) => today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(day || today.getDate()).padStart(2,'0');
   const dateOffset = (months,day) => { const d=new Date(today.getFullYear(),today.getMonth()+months,day||1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
@@ -59,9 +59,16 @@
   let view='overview', reportSection='overview', month=new Date(today.getFullYear(),today.getMonth(),1), color='#7ca984', icon='✦', toastTimer;
   let moneyGesture=null, suppressDraggedClick=false, suppressClickTimer=null, categoryArrangeMode=false;
   let supabaseClient=null, cloudUser=null, syncTimer=null, syncing=false, syncAgain=false, cloudChannel=null;
+  let householdId=null, householdRevision=0, householdMembers=[], memberDisplayName='', syncBaseProfiles=null, syncPaused=false;
+  let pendingMutation=null, pendingCloudReview=null, pendingLegacyData=null, pendingHouseholdName='Household', pendingRestore=null;
   const profile=()=>state.profiles.find(p=>p.id===state.current)||state.profiles[0];
-  const save=()=>{localStorage.setItem(KEY,JSON.stringify(state));if(supabaseClient&&cloudUser){clearTimeout(syncTimer);syncTimer=setTimeout(()=>{syncTimer=null;syncToCloud()},650)}};
+  const save=()=>{localStorage.setItem(KEY,JSON.stringify(state));if(supabaseClient&&cloudUser){clearTimeout(syncTimer);syncTimer=setTimeout(()=>{syncTimer=null;syncToCloud()},650);if(householdId)scheduleMemberSettings()}};
   const canonical=(value)=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':value&&typeof value==='object'?'{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}':JSON.stringify(value);
+  const clone=(value)=>JSON.parse(JSON.stringify(value));
+  const cloudProfiles=()=>clone(state.profiles);
+  let memberSettingsTimer=null;
+  function scheduleMemberSettings(){clearTimeout(memberSettingsTimer);memberSettingsTimer=setTimeout(()=>saveMemberSettings().catch(e=>updateAccountUI('Budget saved, but preferences could not sync. '+(e.message||''),'error')),650)}
+  async function rpc(name,args){const result=await supabaseClient.rpc(name,args);if(result.error)throw result.error;return result.data}
   const money=(n)=>new Intl.NumberFormat('en-US',{style:'currency',currency:profile().currency||'KZT',currencyDisplay:'narrowSymbol',maximumFractionDigits:0}).format(Number(n)||0);
   const cats=(type)=>profile().categories.filter(c=>c.type===type);
   const cat=(id)=>profile().categories.find(c=>c.id===id);
@@ -78,69 +85,139 @@
   function updateAccountUI(message,kind){
     const status=$('#syncStatus');if(!status)return;
     if(message!==undefined){status.textContent=message;status.className='sync-status'+(kind?' '+kind:'')}
-    const form=$('#authForm'),signed=$('#signedInActions');
-    form.hidden=!!cloudUser;signed.hidden=!cloudUser;
-    if(cloudUser){$('#signedInLabel').textContent='Signed in as '+cloudUser.email}
+    const form=$('#authForm'),signed=$('#signedInActions'),panel=$('#householdPanel');
+    form.hidden=!!cloudUser;signed.hidden=!cloudUser;panel.hidden=!cloudUser;
+    if(cloudUser){$('#signedInLabel').textContent='Signed in as '+cloudUser.email;$('#memberDisplayName').value=memberDisplayName||cloudUser.user_metadata?.full_name||cloudUser.email.split('@')[0]}
     else $$('#authForm input,#authForm button').forEach(el=>{el.disabled=!supabaseClient});
-    $('.sync-chip strong').textContent=cloudUser?'Synced to your account':'Saved on this device';
-    $('.sync-chip small').textContent=cloudUser?'Private · your Supabase account':'Private · local storage';
-    $('#storageFootnote').innerHTML=(cloudUser?'Synced to your account':'Saved on this device')+' <span class="lock">♢</span>';
+    $('#createHouseholdForm').hidden=!cloudUser||!!householdId;
+    $('#memberSettingsForm').hidden=!householdId;$('#householdInviteForm').hidden=!householdId;$('#householdMemberList').hidden=!householdId;$('#acceptInviteForm').hidden=!!householdId;
+    $('#householdSummary').textContent=householdId?'Shared budget · changes save automatically':'Create a shared household or accept a private invitation.';
+    $('#householdMemberCount').textContent=householdId?householdMembers.length+' / 2':'';
+    $('#householdMemberList').innerHTML=householdMembers.map(m=>'<div class="household-member"><span class="profile-avatar">'+esc(initials(m.displayName||'Member'))+'</span><span><strong>'+esc(m.displayName||'Member')+'</strong><small>'+esc(m.role==='owner'?'Owner':'Member')+(m.userId===cloudUser?.id?' · You':'')+'</small></span></div>').join('');
+    $('.sync-chip strong').textContent=householdId?'Synced with your household':cloudUser?'Signed in · household setup needed':'Saved on this device';
+    $('.sync-chip small').textContent=householdId?'Private · '+householdMembers.length+' member'+(householdMembers.length===1?'':'s'):cloudUser?'Local data is preserved':'Private · local storage';
+    $('#storageFootnote').textContent=householdId?'Changes are saved to the shared household.':cloudUser?'Your local data stays on this device until you create or join a household.':'Saved on this device';
+  }
+  function createMigrationBackup(label){
+    const key=KEY+'-backup-'+new Date().toISOString().replace(/[:.]/g,'-');
+    localStorage.setItem(key,JSON.stringify({format:'tally-backup',version:2,label:label||'Automatic migration backup',savedAt:new Date().toISOString(),state:clone(state)}));
+    return key;
+  }
+  function counts(data){const ps=data&&Array.isArray(data.profiles)?data.profiles:[];return {profiles:ps.length,accounts:ps.reduce((n,p)=>n+(p.wallets||[]).length,0),categories:ps.reduce((n,p)=>n+(p.categories||[]).length,0),transactions:ps.reduce((n,p)=>n+(p.transactions||[]).length,0)}}
+  function countText(data){const c=counts(data);return c.profiles+' profile'+(c.profiles===1?'':'s')+' · '+c.accounts+' accounts · '+c.categories+' categories · '+c.transactions+' transactions'}
+  function setCloudData(profiles,revision){
+    state.profiles=clone(profiles||[]);if(!state.profiles.length)state.profiles=starter().profiles;
+    if(!state.profiles.some(p=>p.id===state.current))state.current=state.profiles[0].id;
+    householdRevision=Number(revision)||0;syncBaseProfiles=cloudProfiles();syncPaused=false;pendingMutation=null;
+    document.body.classList.toggle('dark',state.theme==='dark');localStorage.setItem(KEY,JSON.stringify(state));render();
+  }
+  function showCloudReview(remote,conflict){
+    pendingCloudReview=remote;syncPaused=true;
+    updateAccountUI(conflict?'Sync paused · review the saved copies before continuing.':'Review both saved copies before syncing.',conflict?'error':'ready');
+    openModal(conflict?'Review sync conflict':'Review household data','<p class="migration-copy">'+(conflict?'Both devices changed the same item, so sync paused to protect both copies.':'This account has data saved on this device and a shared household copy. Choose after reviewing both.')+' Your local copy is kept until you confirm a choice.</p><div class="migration-compare"><div><strong>This device</strong><small>'+esc(countText({profiles:state.profiles}))+'</small></div><div><strong>Shared household</strong><small>'+esc(countText(remote.state))+'</small></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cloud-choice="cancel">Review later</button><button type="button" class="button button-primary" data-cloud-choice="shared">Use shared copy &amp; keep device backup</button></div>',false);
+  }
+  function mergeSnapshots(base,local,remote){
+    const audit=new Set(['authorId','authorName','createdAt','updatedBy','updatedByName','updatedAt']);
+    function cleanTx(x){const y={};Object.keys(x||{}).filter(k=>!audit.has(k)).forEach(k=>y[k]=x[k]);return y}
+    function merge(b,l,r,path){
+      const cb=canonical(b),cl=canonical(l),cr=canonical(r);
+      if(cl===cb)return clone(r);if(cr===cb)return clone(l);if(cl===cr)return clone(l);
+      if(path.endsWith('.balance')&&[b,l,r].every(x=>typeof x==='number'))return b+(l-b)+(r-b);
+      if(Array.isArray(l)&&Array.isArray(r)&&l.every(x=>x&&x.id)&&r.every(x=>x&&x.id)){
+        const baseItems=Array.isArray(b)?b:[],bm=new Map(baseItems.map(x=>[x.id,x])),lm=new Map(l.map(x=>[x.id,x])),rm=new Map(r.map(x=>[x.id,x]));
+        const common=baseItems.map(x=>x.id).filter(id=>lm.has(id)&&rm.has(id)),order=(a)=>a.map(x=>x.id).filter(id=>common.includes(id)).join('|');
+        const baseOrder=order(baseItems),localOrder=order(l),remoteOrder=order(r),localReordered=localOrder!==baseOrder,remoteReordered=remoteOrder!==baseOrder;
+        if(localReordered&&remoteReordered&&localOrder!==remoteOrder)throw new Error('Two devices reordered the same list differently.');
+        const preferred=localReordered?l:r,ids=[...new Set([...preferred.map(x=>x.id),...bm.keys(),...lm.keys(),...rm.keys()])],out=[];
+        for(const id of ids){const bv=bm.get(id),lv=lm.get(id),rv=rm.get(id);
+          if(lv&&rv&&!bv&&path.endsWith('.transactions')&&canonical(cleanTx(lv))===canonical(cleanTx(rv))){out.push(clone(rv));continue}
+          if(lv===undefined||rv===undefined){const present=lv===undefined?rv:lv;if(bv===undefined){if(present!==undefined)out.push(clone(present));continue}if(canonical(present)===canonical(bv))continue;throw new Error('One device removed an item that the other device changed.');}
+          out.push(merge(bv,lv,rv,path+'['+id+']'));
+        }return out;
+      }
+      if(l&&r&&typeof l==='object'&&typeof r==='object'&&!Array.isArray(l)&&!Array.isArray(r)){
+        const out={};for(const k of new Set([...Object.keys(b||{}),...Object.keys(l),...Object.keys(r)])){
+          const bv=b&&Object.prototype.hasOwnProperty.call(b,k)?b[k]:undefined,lv=Object.prototype.hasOwnProperty.call(l,k)?l[k]:undefined,rv=Object.prototype.hasOwnProperty.call(r,k)?r[k]:undefined;
+          if(lv===undefined&&rv===undefined)continue;if(lv===undefined||rv===undefined){if(bv===undefined)out[k]=clone(lv===undefined?rv:lv);else if(canonical(lv===undefined?rv:lv)!==canonical(bv))throw new Error('Two devices changed the same setting.');continue;}out[k]=merge(bv,lv,rv,path+'.'+k);
+        }return out;
+      }
+      throw new Error('Two devices changed the same item.');
+    }
+    return merge(base,local,remote,'profiles');
   }
   async function syncToCloud(){
-    if(!supabaseClient||!cloudUser)return;
-    if(syncing){syncAgain=true;return}
-    syncing=true;updateAccountUI('Saving your encrypted connection to Supabase…');
-    let saved=false;
+    if(!supabaseClient||!cloudUser||!householdId||syncPaused)return false;
+    if(syncing){syncAgain=true;return false}
+    clearTimeout(syncTimer);syncTimer=null;
+    syncing=true;updateAccountUI('Saving household changes…');
     try{
-      const result=await supabaseClient.from('finance_data').upsert({user_id:cloudUser.id,data:state,updated_at:new Date().toISOString()},{onConflict:'user_id'});
-      if(result.error)throw result.error;
-      saved=true;updateAccountUI('Synced just now. Watching for updates from your other devices.','ready');
-    }catch(error){updateAccountUI('Sync failed. Check the table setup and your Supabase project settings. '+(error.message||''),'error')}
-    finally{syncing=false;if(syncAgain){syncAgain=false;syncTimer=setTimeout(()=>{syncTimer=null;syncToCloud()},300)}}
-    return saved;
+      if(!pendingMutation)pendingMutation={id:uid(),expected:householdRevision,data:cloudProfiles()};
+      const sent=pendingMutation;
+      const result=await rpc('save_household_state',{p_household_id:householdId,p_expected_revision:sent.expected,p_data:{profiles:sent.data},p_mutation_id:sent.id});
+      if(result.conflict){
+        pendingMutation=null;
+        try{const merged=mergeSnapshots(syncBaseProfiles||[],cloudProfiles(),result.data.profiles);householdRevision=Number(result.revision);syncBaseProfiles=clone(result.data.profiles);state.profiles=merged;localStorage.setItem(KEY,JSON.stringify(state));render();syncAgain=true;}
+        catch(_){pendingCloudReview={state:result.data,revision:result.revision};updateAccountUI('Sync paused because the same data changed on both devices. Your local copy is still saved.','error');renderSettings();showCloudReview(pendingCloudReview,true)}
+      }else{
+        const merged=mergeSnapshots(sent.data,cloudProfiles(),result.data.profiles);
+        householdRevision=Number(result.revision);syncBaseProfiles=clone(result.data.profiles);state.profiles=merged;pendingMutation=null;localStorage.setItem(KEY,JSON.stringify(state));
+        updateAccountUI('Saved just now · watching for household updates.','ready');
+        if(canonical(state.profiles)!==canonical(syncBaseProfiles)){syncAgain=true;render()}
+      }
+    }catch(error){updateAccountUI('Could not sync. Your changes remain saved on this device. '+(error.message||''),'error')}
+    finally{syncing=false;if(syncAgain){syncAgain=false;clearTimeout(syncTimer);syncTimer=setTimeout(()=>{syncTimer=null;syncToCloud()},280)}}
   }
-  async function watchCloud(user){
+  async function watchCloud(){
     if(cloudChannel)await supabaseClient.removeChannel(cloudChannel);
-    cloudChannel=supabaseClient.channel('tally-finance-'+user.id).on('postgres_changes',{event:'*',schema:'public',table:'finance_data',filter:'user_id=eq.'+user.id},payload=>{
-      const remote=payload.new&&payload.new.data;if(!remote||!Array.isArray(remote.profiles)||canonical(remote)===canonical(state))return;
-      if(syncTimer){updateAccountUI('This browser has unsaved changes. They will sync after saving.');return}
-      state=remote;localStorage.setItem(KEY,JSON.stringify(state));render();updateAccountUI('Updated from your other device.','ready');
+    cloudChannel=supabaseClient.channel('tally-household-'+householdId).on('postgres_changes',{event:'UPDATE',schema:'public',table:'household_state',filter:'household_id=eq.'+householdId},payload=>{
+      const row=payload.new;if(!row||!row.data||Number(row.revision)<=householdRevision)return;
+      clearTimeout(syncTimer);syncTimer=null;
+      try{
+        const local=cloudProfiles(),merged=mergeSnapshots(syncBaseProfiles||[],local,row.data.profiles);
+        householdRevision=Number(row.revision);syncBaseProfiles=clone(row.data.profiles);state.profiles=merged;localStorage.setItem(KEY,JSON.stringify(state));render();
+        if(canonical(merged)!==canonical(row.data.profiles)){syncAgain=true;syncToCloud()}else updateAccountUI('Updated from your other device.','ready');
+      }catch(_){pendingCloudReview={state:row.data,revision:row.revision};updateAccountUI('Sync paused because this device and another changed the same item. Your local copy is safe.','error');renderSettings();showCloudReview(pendingCloudReview,true)}
+    }).on('postgres_changes',{event:'*',schema:'public',table:'household_members',filter:'household_id=eq.'+householdId},()=>{
+      rpc('get_my_household',{}).then(data=>{householdMembers=data.members||[];const mine=householdMembers.find(m=>m.userId===cloudUser.id);if(mine)memberDisplayName=mine.displayName;renderSettings()}).catch(()=>{});
     }).subscribe(status=>{
-      if(status==='SUBSCRIBED')updateAccountUI('Synced just now. Watching for updates from your other devices.','ready');
-      else if(status==='CHANNEL_ERROR'||status==='TIMED_OUT')updateAccountUI('Cloud saves work, but live updates are disconnected. Check Supabase Realtime settings.','error');
+      if(status==='SUBSCRIBED')updateAccountUI('Connected · changes save automatically.','ready');
+      else if(status==='CHANNEL_ERROR'||status==='TIMED_OUT')updateAccountUI('Cloud saving is available, but live updates disconnected. Check Realtime and network settings.','error');
     });
   }
-  async function stopCloudWatch(){
-    if(cloudChannel&&supabaseClient){await supabaseClient.removeChannel(cloudChannel);cloudChannel=null}
+  async function stopCloudWatch(){if(cloudChannel&&supabaseClient){await supabaseClient.removeChannel(cloudChannel);cloudChannel=null}}
+  async function loadHouseholdPayload(data){
+    householdId=data.household&&data.household.id||null;householdMembers=data.members||[];
+    const mine=householdMembers.find(m=>m.userId===cloudUser.id);memberDisplayName=mine&&mine.displayName||'';
+    if(data.preferences){if(data.preferences.theme)state.theme=data.preferences.theme;if(data.preferences.current)state.current=data.preferences.current}
+    if(!householdId){pendingLegacyData=data.legacyData&&Array.isArray(data.legacyData.profiles)?data.legacyData:null;syncBaseProfiles=null;updateAccountUI('Signed in. Create a household or accept an invitation to enable shared saving.','ready');renderSettings();return}
+    const remote={state:data.state||{profiles:[]},revision:Number(data.revision)||0};
+    if(canonical(state.profiles)!==canonical(remote.state.profiles))showCloudReview(remote);
+    else{setCloudData(remote.state.profiles,remote.revision);await watchCloud();updateAccountUI('Connected · changes save automatically.','ready')}
+    renderSettings();
   }
   async function hydrateCloud(user){
-    cloudUser=user;updateAccountUI('Checking your secure cloud copy…');
-    try{
-      const result=await supabaseClient.from('finance_data').select('data').eq('user_id',user.id).maybeSingle();
-      if(result.error)throw result.error;
-      const remote=result.data&&result.data.data;
-      if(remote&&Array.isArray(remote.profiles)){
-        const loadRemote=confirm('A saved copy exists in your Supabase account. Choose OK to load it on this device. Choose Cancel to upload this browser’s current data to your account.');
-        if(loadRemote){state=remote;localStorage.setItem(KEY,JSON.stringify(state));render();updateAccountUI('Your Supabase data is loaded on this device.','ready')}
-        else await syncToCloud();
-      }else await syncToCloud();
-      await watchCloud(user);
-    }catch(error){updateAccountUI('Your account is connected, but sync could not read finance_data. Run supabase/schema.sql and check its row-level security policies. '+(error.message||''),'error')}
+    cloudUser=user;syncPaused=false;updateAccountUI('Checking your shared household…');
+    try{const data=await rpc('get_my_household',{});await loadHouseholdPayload(data)}
+    catch(error){updateAccountUI('Your account is signed in, but the household schema could not load. Run supabase/schema.sql, then sign in again. '+(error.message||''),'error')}
+  }
+  async function saveMemberSettings(){
+    if(!householdId||!supabaseClient||!cloudUser)return;
+    const result=await rpc('update_my_member_settings',{p_display_name:memberDisplayName||null,p_preferences:{theme:state.theme,current:state.current}});
+    return result;
   }
   async function initializeSupabase(){
     const config=window.TALLY_SUPABASE_CONFIG||{};
-    if(!window.supabase||!config.url||!config.publishableKey){updateAccountUI('Supabase is not connected yet. Configure the project URL and publishable key for this app to enable sync.');return}
+    if(!window.supabase||!config.url||!config.publishableKey){updateAccountUI('Supabase is not connected yet. Add the project URL and publishable key in environment settings to enable sync.');return}
     try{
       supabaseClient=window.supabase.createClient(config.url,config.publishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
-      updateAccountUI('Supabase is ready. Sign in or create a free account.','ready');
+      updateAccountUI('Supabase is ready. Sign in or create an account.','ready');
       supabaseClient.auth.onAuthStateChange((event,session)=>{
         cloudUser=session&&session.user||null;
-        if(event==='SIGNED_OUT'){cloudUser=null;stopCloudWatch();updateAccountUI('Signed out. Your browser copy remains saved on this device.')}
-        else if(cloudUser)updateAccountUI('Signed in. Checking your data…','ready');
-        else updateAccountUI('Supabase is ready. Sign in or create a free account.','ready');
+        if(event==='SIGNED_OUT'){cloudUser=null;householdId=null;householdMembers=[];syncBaseProfiles=null;syncPaused=false;pendingMutation=null;stopCloudWatch();updateAccountUI('Signed out. Your local browser copy remains saved.')}
+        else if(cloudUser)updateAccountUI('Signed in. Checking your household…','ready');
+        else updateAccountUI('Supabase is ready. Sign in or create an account.','ready');
       });
-      const result=await supabaseClient.auth.getSession();
-      if(result.error)throw result.error;
+      const result=await supabaseClient.auth.getSession();if(result.error)throw result.error;
       if(result.data.session)await hydrateCloud(result.data.session.user);
     }catch(error){supabaseClient=null;updateAccountUI('Supabase setup could not start. Check the project URL and publishable key. '+(error.message||''),'error')}
   }
@@ -156,18 +233,80 @@
     const form=$('#authForm');if(!form.reportValidity())return;
     updateAccountUI('Creating your account…');
     try{
-      const result=await supabaseClient.auth.signUp({email:$('#authEmail').value.trim(),password:$('#authPassword').value,options:{emailRedirectTo:new URL('./',window.location.href).href}});
+      const result=await supabaseClient.auth.signUp({email:$('#authEmail').value.trim(),password:$('#authPassword').value,options:{emailRedirectTo:new URL('./',window.location.href).href,data:{full_name:$('#authName').value.trim()}}});
       if(result.error)throw result.error;$('#authPassword').value='';
       if(result.data.session){await hydrateCloud(result.data.user);toast('Account created')}
       else updateAccountUI('Check your email to confirm your account, then sign in.','ready');
     }catch(error){updateAccountUI('Account creation failed. '+(error.message||''),'error')}
   }
+  function dataDownload(filename,body,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+  const spreadsheetSafe=(value)=>{if(typeof value==='number')return value;const s=String(value??'');return /^[\s]*[=+\-@]/.test(s)?"'"+s:s};
+  function backupObject(source){return {format:'tally-backup',version:2,exportedAt:new Date().toISOString(),household:source==='shared'&&householdId?{id:householdId,members:householdMembers.map(m=>({displayName:m.displayName,role:m.role}))}:null,state:clone(state)}}
+  function downloadJsonBackup(){dataDownload('tally-backup-'+date()+'.json',JSON.stringify(backupObject('shared'),null,2),'application/json');toast('JSON backup downloaded')}
+  function beginCreateHousehold(name){
+    pendingHouseholdName=String(name||'Household').trim()||'Household';
+    const local=state,legacy=pendingLegacyData;
+    openModal('Review data before sharing','<p class="migration-copy">Creating this household will make the selected copy available to its invited member. A separate local JSON backup is saved automatically before upload.</p><div class="migration-compare"><div><strong>This device</strong><small>'+esc(countText(local))+'</small><button class="button button-outline" type="button" data-create-source="local">Share this device’s data</button></div>'+(legacy?'<div><strong>Earlier cloud copy</strong><small>'+esc(countText(legacy))+'</small><button class="button button-outline" type="button" data-create-source="legacy">Share earlier cloud data</button></div>':'')+'</div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button></div>',true);
+  }
+  async function createHouseholdWith(data){
+    updateAccountUI('Creating household securely…');
+    try{
+      createMigrationBackup('Before creating household');
+      await rpc('create_household',{p_name:pendingHouseholdName,p_initial_data:{profiles:clone(data.profiles||[])}});
+      const result=await rpc('get_my_household',{});householdId=result.household.id;householdMembers=result.members||[];memberDisplayName=householdMembers.find(m=>m.userId===cloudUser.id)?.displayName||'';setCloudData(result.state.profiles,result.revision);await saveMemberSettings();await watchCloud();await syncToCloud();
+      renderSettings();toast('Household created');
+    }catch(error){updateAccountUI('Could not create household. Your local data remains saved. '+(error.message||''),'error')}
+  }
+  async function makeHouseholdInvite(email){
+    updateAccountUI('Creating a private, email-bound invite…');
+    try{const code=await rpc('create_household_invite',{p_invited_email:email});openModal('Share secure invitation','<p class="migration-copy">This one-use code is bound to <strong>'+esc(email)+'</strong> and expires in seven days. Send it privately to that person. They must create or sign in to an account with the same email.</p><div class="invite-code" id="inviteCodeValue">'+esc(code)+'</div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Done</button><button type="button" class="button button-primary" data-copy-invite>Copy code</button></div>',false);updateAccountUI('Invitation created. Only the invited email can accept it.','ready')}
+    catch(error){updateAccountUI('Could not create invitation. '+(error.message||''),'error')}
+  }
+  async function acceptInvite(code){
+    updateAccountUI('Checking invitation…');
+    try{
+      const preview=await rpc('preview_household_invite',{p_code:code});
+      pendingRestore=null;
+      openModal('Review invitation','<p class="migration-copy">You will join <strong>'+esc(preview.householdName)+'</strong> as a separate member. Your existing local copy will be saved as a JSON backup before the shared copy is loaded.</p><div class="migration-compare"><div><strong>This device</strong><small>'+esc(countText(state))+'</small></div><div><strong>Shared household</strong><small>'+esc(countText(preview.state))+'</small></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="button" class="button button-primary" data-accept-invite="'+esc(code)+'">Join and keep local backup</button></div>',false);
+    }catch(error){updateAccountUI('Invitation could not be verified. Check the code, email address, and expiry. '+(error.message||''),'error')}
+  }
+  async function finishAcceptInvite(code){
+    updateAccountUI('Joining shared household…');
+    try{createMigrationBackup('Before joining household');await rpc('accept_household_invite',{p_code:code});const data=await rpc('get_my_household',{});householdId=data.household.id;householdMembers=data.members||[];memberDisplayName=householdMembers.find(m=>m.userId===cloudUser.id)?.displayName||'';setCloudData(data.state.profiles,data.revision);await watchCloud();await saveMemberSettings();closeModal();renderSettings();toast('Joined shared household')}
+    catch(error){updateAccountUI('Could not join household. Your local data remains saved. '+(error.message||''),'error')}
+  }
+  function openStatisticsExport(){
+    const from=dateOffset(0,1),to=date();
+    const scopes=['<option value="household">Combined household</option>'].concat(householdMembers.map(m=>'<option value="'+esc(m.userId)+'">'+esc(m.displayName||'Member')+'</option>')).join('');
+    openModal('Export Statistics','<form id="statisticsExportForm"><div class="form-grid"><div class="form-field"><label for="exportFrom">From</label><input id="exportFrom" name="from" type="date" value="'+from+'" required></div><div class="form-field"><label for="exportTo">To</label><input id="exportTo" name="to" type="date" value="'+to+'" required></div><div class="form-field full"><label for="exportScope">Include</label><select id="exportScope" name="scope">'+(householdId?scopes:'<option value="local">Current profile</option>')+'</select></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="submit" class="button button-primary" name="format" value="csv">Export CSV</button><button type="button" class="button button-outline" data-export-format="excel">Export Excel</button></div></form>',false);
+  }
+  function exportStatistics(from,to,scope,format){
+    let profiles=state.profiles.slice();if(!householdId||scope==='local')profiles=[profile()];
+    const records=profiles.flatMap(p=>(p.transactions||[]).map(t=>({p,t}))).filter(x=>x.t.date>=from&&x.t.date<=to&&(scope==='household'||scope==='local'||x.t.authorId===scope));
+    const rows=[['date','type','description','profile','category','account','to_account','currency','amount','author','created_at']];
+    records.sort((a,b)=>a.t.date.localeCompare(b.t.date)).forEach(({p,t})=>rows.push([t.date,t.type,t.name||'',p.name||'',(p.categories||[]).find(c=>c.id===t.categoryId)?.name||'',(p.wallets||[]).find(w=>w.id===t.walletId)?.name||'',(p.wallets||[]).find(w=>w.id===t.toWalletId)?.name||'',p.currency||'KZT',t.amount,t.authorName||'',t.createdAt||'']));
+    const totals=new Map();records.forEach(({p,t})=>{const cur=p.currency||'KZT',v=totals.get(cur)||{income:0,expenses:0};if(t.type==='income')v.income+=Number(t.amount||0);if(t.type==='expense')v.expenses+=Number(t.amount||0);totals.set(cur,v)});
+    const summary=[['period',from+' to '+to],['scope',scope==='household'?'Combined household':scope==='local'?'Current profile':householdMembers.find(m=>m.userId===scope)?.displayName||'Member'],...Array.from(totals,([cur,v])=>[['income · '+cur,v.income],['expenses · '+cur,v.expenses],['net · '+cur,v.income-v.expenses]]).flat(),['transactions',records.length]];
+    if(format==='excel'){
+      const html='<html><head><meta charset="utf-8"></head><body><table><tr><th>Statistic</th><th>Value</th></tr>'+summary.map(r=>'<tr>'+r.map(v=>'<td>'+esc(spreadsheetSafe(v))+'</td>').join('')+'</tr>').join('')+'</table><table><tr>'+rows[0].map(v=>'<th>'+esc(spreadsheetSafe(v))+'</th>').join('')+'</tr>'+rows.slice(1).map(r=>'<tr>'+r.map(v=>'<td>'+esc(spreadsheetSafe(v))+'</td>').join('')+'</tr>').join('')+'</table></body></html>';
+      dataDownload('tally-statistics-'+from+'-to-'+to+'.xls','\ufeff'+html,'application/vnd.ms-excel;charset=utf-8');
+    }else{const csv=[...summary,...rows].map(r=>r.map(v=>'"'+String(spreadsheetSafe(v)).replace(/"/g,'""')+'"').join(',')).join('\r\n');dataDownload('tally-statistics-'+from+'-to-'+to+'.csv','\ufeff'+csv,'text/csv;charset=utf-8')}
+    closeModal();toast(format==='excel'?'Excel file downloaded':'CSV downloaded');
+  }
+  function reviewRestore(data){
+    const incoming=data&&data.format==='tally-backup'?data.state:data;
+    if(!incoming||!Array.isArray(incoming.profiles)||!incoming.profiles.length){toast('This file is not a valid Tally backup');return}
+    pendingRestore=clone(incoming);
+    openModal('Review backup restore','<p class="migration-copy">Restoring replaces the data currently open on this device and, when signed in, updates the shared household after confirmation. The current copy is saved as a separate local backup first.</p><div class="migration-compare"><div><strong>Current data</strong><small>'+esc(countText(state))+'</small></div><div><strong>Backup file</strong><small>'+esc(countText(incoming))+'</small></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="button" class="button button-primary" data-restore-confirm>Restore backup</button></div>',false);
+  }
+  async function restoreBackup(){if(!pendingRestore)return;createMigrationBackup('Before JSON restore');state=clone(pendingRestore);if(!state.profiles.some(p=>p.id===state.current))state.current=state.profiles[0].id;pendingRestore=null;document.body.classList.toggle('dark',state.theme==='dark');save();closeModal();render();if(householdId){clearTimeout(syncTimer);syncTimer=null;await syncToCloud()}toast('Backup restored')}
   function txRow(t){
     const c=cat(t.categoryId), w=wallet(t.walletId);
     const label=t.type==='transfer'?(t.name||'Wallet transfer'):(t.name||c&&c.name||'Transaction');
     const meta=t.type==='transfer'?(w&&w.name||'Wallet')+' → '+(wallet(t.toWalletId)&&wallet(t.toWalletId).name||'Wallet'):(c&&c.name||'Uncategorized')+' · '+(w&&w.name||'Wallet')+' · '+t.date;
     const sign=t.type==='income'?'+':t.type==='expense'?'−':'';
-    return '<div class="transaction-row"><span class="transaction-icon">'+esc(c&&c.icon||'⇄')+'</span><span class="transaction-copy"><strong>'+esc(label)+'</strong><small>'+esc(meta)+'</small></span><span class="transaction-amount '+(t.type==='income'?'amount-income':t.type==='transfer'?'amount-transfer':'amount-expense')+'">'+sign+money(t.amount)+'</span></div>';
+    const audit=t.authorName?'<small class="transaction-audit">By '+esc(t.authorName)+' · '+esc(new Date(t.createdAt||t.date).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}))+(t.updatedByName&&t.updatedBy&&t.updatedBy!==t.authorId?' · edited by '+esc(t.updatedByName):'')+'</small>':'';
+    return '<div class="transaction-row"><span class="transaction-icon">'+esc(c&&c.icon||'⇄')+'</span><span class="transaction-copy"><strong>'+esc(label)+'</strong><small>'+esc(meta)+'</small>'+audit+'</span><span class="transaction-amount '+(t.type==='income'?'amount-income':t.type==='transfer'?'amount-transfer':'amount-expense')+'">'+sign+money(t.amount)+'</span></div>';
   }
   function render(){
     const p=profile(), s=sums(), lastDay=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
@@ -269,7 +408,8 @@
   }
   function saveTransactionEntry(entry){
     const amount=Number(entry.amount),w=wallet(entry.walletId);if(!(amount>0)||!Number.isFinite(amount)||!w){toast('Enter an amount');return false;}
-    const t={id:uid(),date:entry.date||date(),type:entry.type,amount:amount,walletId:w.id,name:String(entry.name||'').trim()};
+    const createdAt=new Date().toISOString(),authorName=memberDisplayName||cloudUser?.user_metadata?.full_name||'';
+    const t={id:uid(),date:entry.date||date(),type:entry.type,amount:amount,walletId:w.id,name:String(entry.name||'').trim(),createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};
     if(entry.type==='transfer'){
       const destination=wallet(entry.toWalletId);if(!destination||destination.id===w.id){toast('Choose two different accounts');return false;}
       t.toWalletId=destination.id;t.name=t.name||'Account transfer';w.balance=Number(w.balance||0)-amount;destination.balance=Number(destination.balance||0)+amount;
@@ -330,7 +470,7 @@
   function openTransaction(type,cid,wid){openModal(type==='transfer'?'Move money':'New transaction',transactionForm(type,cid,wid));}
   function renderActivity(){
     const q=($('#activitySearch').value||'').toLowerCase(),filter=$('#typeFilter').value;
-    const list=profile().transactions.slice().filter(t=>(filter==='all'||t.type===filter)&&((t.name||'')+' '+(cat(t.categoryId)&&cat(t.categoryId).name||'')+' '+(t.note||'')).toLowerCase().includes(q)).sort((a,b)=>b.date.localeCompare(a.date));
+    const list=profile().transactions.slice().filter(t=>(filter==='all'||t.type===filter)&&((t.name||'')+' '+(cat(t.categoryId)&&cat(t.categoryId).name||'')+' '+(t.note||'')).toLowerCase().includes(q)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||''));
     $('#activityList').innerHTML=list.map(txRow).join('')||'<div class="empty-state">No transactions found. Try another search.</div>';
   }
   function renderBudgets(){
@@ -373,9 +513,9 @@
     openModal('Add a debt','<form id="debtForm"><div class="form-field"><label>Who or what?</label><input name="name" required placeholder="A person or loan"></div><div class="form-grid"><div class="form-field"><label>Direction</label><select name="direction"><option value="owed_to_me">They owe me</option><option value="owed_by_me">I owe them</option></select></div><div class="form-field"><label>Remaining amount</label><input name="amount" type="number" min="1" required></div></div><div class="form-field"><label>Note · optional</label><input name="note" placeholder="A little context"></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Save debt</button></div></form>');
   }
   function exportCsv(){
-    const p=profile(),rows=[['date','type','name','category','wallet','to_wallet','amount','note']];
-    p.transactions.forEach(t=>rows.push([t.date,t.type,t.name||'',cat(t.categoryId)&&cat(t.categoryId).name||'',wallet(t.walletId)&&wallet(t.walletId).name||'',wallet(t.toWalletId)&&wallet(t.toWalletId).name||'',t.amount,t.note||'']));
-    const text=rows.map(r=>r.map(x=>'"'+String(x).replace(/"/g,'""')+'"').join(',')).join('\r\n'),a=document.createElement('a');
+    const p=profile(),rows=[['date','type','name','category','wallet','to_wallet','amount','note','author','created_at']];
+    p.transactions.forEach(t=>rows.push([t.date,t.type,t.name||'',cat(t.categoryId)&&cat(t.categoryId).name||'',wallet(t.walletId)&&wallet(t.walletId).name||'',wallet(t.toWalletId)&&wallet(t.toWalletId).name||'',t.amount,t.note||'',t.authorName||'',t.createdAt||'']));
+    const text=rows.map(r=>r.map(x=>'"'+String(spreadsheetSafe(x)).replace(/"/g,'""')+'"').join(',')).join('\r\n'),a=document.createElement('a');
     a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download='tally-transactions.csv';a.click();URL.revokeObjectURL(a.href);toast('CSV downloaded');
   }
   function parseCsv(text){
@@ -403,6 +543,14 @@
     if(e.target.closest('#addDebt')){openDebt();return}
     const debt=e.target.closest('[data-debt-action]');if(debt){const d=profile().debts.find(x=>x.id===debt.dataset.debtAction);if(d)openModal('Update balance','<form id="paymentForm" data-id="'+d.id+'"><p style="font-size:11px;color:#78838b">Current balance: '+money(d.amount)+'</p><div class="form-field"><label>Amount paid or received</label><input name="amount" type="number" min="1" max="'+d.amount+'" required></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Update balance</button></div></form>');return}
     if(e.target.closest('#exportCsv')){exportCsv();return}
+    if(e.target.closest('#exportStatistics')){openStatisticsExport();return}
+    if(e.target.closest('#downloadBackup')){downloadJsonBackup();return}
+    const cloudChoice=e.target.closest('[data-cloud-choice]');if(cloudChoice){if(cloudChoice.dataset.cloudChoice==='shared'&&pendingCloudReview){createMigrationBackup('Before loading shared household');setCloudData(pendingCloudReview.state.profiles,pendingCloudReview.revision);closeModal();watchCloud().then(()=>updateAccountUI('Loaded shared household. Local backup is available on this device.','ready'));}else closeModal();return}
+    const createSource=e.target.closest('[data-create-source]');if(createSource){const chosen=createSource.dataset.createSource==='legacy'&&pendingLegacyData?pendingLegacyData:state;closeModal();createHouseholdWith(chosen);return}
+    const acceptButton=e.target.closest('[data-accept-invite]');if(acceptButton){finishAcceptInvite(acceptButton.dataset.acceptInvite);return}
+    if(e.target.closest('[data-copy-invite]')){navigator.clipboard?.writeText($('#inviteCodeValue').textContent).then(()=>toast('Invitation code copied')).catch(()=>toast('Select and copy the invitation code'));return}
+    const exportFormat=e.target.closest('[data-export-format]');if(exportFormat){const form=$('#statisticsExportForm');if(form.reportValidity()){const d=new FormData(form);if(d.get('from')>d.get('to')){toast('Choose a valid date range');return}exportStatistics(d.get('from'),d.get('to'),d.get('scope'),exportFormat.dataset.exportFormat)}return}
+    if(e.target.closest('[data-restore-confirm]')){restoreBackup();return}
     if(e.target.closest('#addProfile')){openModal('Add a profile','<form id="profileForm"><div class="form-field"><label>Profile name</label><input name="name" required placeholder="e.g. My household"></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Create profile</button></div></form>');return}
     if(e.target.closest('[data-auth-action="signup"]')){signUp();return}
     if(e.target.closest('#syncNow')){syncToCloud();return}
@@ -419,6 +567,17 @@
   document.addEventListener('submit',(e)=>{
     e.preventDefault();const f=e.target,fd=new FormData(f),p=profile();
     if(f.id==='authForm'){signIn();return}
+    if(f.id==='memberSettingsForm'){
+      memberDisplayName=String(fd.get('displayName')||'').trim();
+      rpc('update_my_member_settings',{p_display_name:memberDisplayName,p_preferences:{theme:state.theme,current:state.current}}).then(()=>{const m=householdMembers.find(x=>x.userId===cloudUser.id);if(m)m.displayName=memberDisplayName;renderSettings();toast('History name saved')}).catch(error=>updateAccountUI('Could not save your name. '+(error.message||''),'error'));return;
+    }
+    if(f.id==='householdInviteForm'){makeHouseholdInvite(String(fd.get('email')||'').trim());return}
+    if(f.id==='acceptInviteForm'){acceptInvite(String(fd.get('code')||'').trim());return}
+    if(f.id==='createHouseholdForm'){beginCreateHousehold(fd.get('name'));return}
+    if(f.id==='statisticsExportForm'){
+      if(fd.get('from')>fd.get('to')){toast('Choose a valid date range');return}
+      exportStatistics(fd.get('from'),fd.get('to'),fd.get('scope'),e.submitter?.value==='csv'?'csv':'csv');return;
+    }
     if(f.id==='transactionForm'){
       const type=$('.type-tab.active',f).dataset.modalType;
       saveTransactionEntry({type,amount:fd.get('amount'),walletId:fd.get('walletId'),toWalletId:fd.get('toWalletId'),categoryId:fd.get('categoryId'),name:fd.get('name'),date:fd.get('date')});return;
@@ -453,12 +612,16 @@
   $('#importCsv').addEventListener('change',(e)=>{
     const file=e.target.files&&e.target.files[0];if(!file)return;
     file.text().then(text=>{const rows=parseCsv(text),heads=(rows.shift()||[]).map(x=>x.trim().toLowerCase());let count=0;
+      const fingerprints=new Set(profile().transactions.map(t=>[t.date,t.type,t.amount,t.walletId,t.toWalletId||'',t.categoryId||'',(t.name||'').trim().toLowerCase()].join('|')));
       rows.forEach(r=>{const get=k=>r[heads.indexOf(k)]||'',amount=Number(get('amount')),type=get('type').toLowerCase(),d=get('date');if(!(amount>0)||!['income','expense','transfer'].includes(type)||!/^\d{4}-\d{2}-\d{2}$/.test(d))return;
         const p=profile(),c=p.categories.find(x=>x.name.toLowerCase()===get('category').toLowerCase()&&x.type===type),w=p.wallets.find(x=>x.name.toLowerCase()===get('wallet').toLowerCase())||p.wallets[0],to=p.wallets.find(x=>x.name.toLowerCase()===get('to_wallet').toLowerCase());if(!w)return;
-        const t={id:uid(),date:d,type:type,name:get('name'),amount:amount,walletId:w.id,categoryId:c&&c.id||''};if(type==='income')w.balance+=amount;else if(type==='expense')w.balance-=amount;else if(to){t.toWalletId=to.id;w.balance-=amount;to.balance+=amount}p.transactions.push(t);count++;
+        const fingerprint=[d,type,amount,w.id,to&&to.id||'',c&&c.id||'',get('name').trim().toLowerCase()].join('|');if(fingerprints.has(fingerprint))return;fingerprints.add(fingerprint);
+        const createdAt=new Date().toISOString(),authorName=memberDisplayName||cloudUser?.user_metadata?.full_name||'';
+        const t={id:uid(),date:d,type:type,name:get('name'),amount:amount,walletId:w.id,categoryId:c&&c.id||'',createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};if(type==='income')w.balance+=amount;else if(type==='expense')w.balance-=amount;else if(to){t.toWalletId=to.id;w.balance-=amount;to.balance+=amount}p.transactions.push(t);count++;
       });save();render();toast(count+' transaction'+(count===1?'':'s')+' imported');
     }).catch(()=>toast('Could not read the CSV'));e.target.value='';
   });
+  $('#importBackup').addEventListener('change',(e)=>{const file=e.target.files&&e.target.files[0];if(!file)return;file.text().then(text=>reviewRestore(JSON.parse(text))).catch(()=>toast('Could not read this JSON backup'));e.target.value=''});
   $('#modalBackdrop').addEventListener('click',(e)=>{if(e.target.id==='modalBackdrop')closeModal()});
   document.addEventListener('keydown',(e)=>{
     if(e.key==='Escape'){cancelMoneyGesture();closeModal();return}
