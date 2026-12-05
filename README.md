@@ -2,6 +2,8 @@
 
 A free, local-first finance app with a compact income, accounts, and expenses board. It is built with original HTML, CSS, and JavaScript and has no build step. The Supabase JavaScript client is bundled locally.
 
+New installs open with no profiles, accounts, categories, transactions, budgets, or debts. Create a profile in the app and add only the data you want. Earlier installs can use **Settings → Demo data cleanup → Review demo data** once; candidates start unchecked, a local backup is saved before changes, and only selected matches are removed after confirmation. Existing user records are preserved.
+
 ## Run in the Cloud environment
 
 ```sh
@@ -34,6 +36,7 @@ The runtime network policy also needs to allow `*.supabase.co` for the current C
 - Invitation codes are random, single-use, email-bound, and expire after seven days. Only their SHA-256 hashes are stored.
 - RLS is enabled on every table. Membership and invite management happens through permission-checked database functions.
 - Every budget save carries an expected revision and random mutation ID. This makes retrying a save idempotent and prevents a stale device from overwriting a newer revision. Independent edits are merged; overlapping changes pause sync and preserve the device copy for review.
+- App updates and GitHub Pages deployments do not clear browser storage or Supabase rows. Schema setup uses additive/idempotent SQL and does not drop existing finance data. Keep regular JSON backups before major migrations.
 - Cloud hydration and restore show a review step. Current local data is backed up before an explicit replacement. The previous personal-cloud row remains available until the user chooses to migrate it.
 - JSON backups include profiles, accounts, categories, transactions, debts, budgets, theme, and the selected profile. Report exports support CSV and Excel-compatible `.xls` files, a date range, combined household totals, and per-member totals.
 - The project URL and publishable key are public-client configuration. Never place Supabase secret keys, service-role keys, email credentials, or private household data in GitHub.

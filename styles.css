@@ -77,6 +77,7 @@ body.money-dragging, body.money-dragging * { cursor: grabbing; user-select: none
 .category-budget { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 8px; }
 .nested-count { display: inline-grid; place-items: center; min-width: 13px; height: 13px; margin-left: 4px; border-radius: 8px; background: var(--surface-soft); color: var(--muted); font-size: 8px; vertical-align: 1px; }
 .drag-hint { margin: 8px 2px 0; color: var(--muted); text-align: center; font-size: 9px; }
+.empty-profile-prompt { display: flex; align-items: center; justify-content: center; gap: 9px; margin: 0 0 8px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 10px; }
 
 .bottom-nav { position: fixed; z-index: 10; right: 0; bottom: 0; left: 0; min-height: calc(64px + env(safe-area-inset-bottom)); padding: 5px 18px env(safe-area-inset-bottom); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(14px); }
 .bottom-nav-inner { width: min(100%, 560px); height: 55px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0 auto; }
@@ -376,6 +377,14 @@ body.dark .report-tab.active { box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .compact-settings-form .form-field { flex: 1; margin: 0; }
 .compact-settings-form .button { flex: 0 0 auto; }
 .migration-copy { color: var(--muted); font-size: 11px; line-height: 1.6; }
+.demo-cleanup-list { max-height: min(38vh, 320px); overflow-y: auto; margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; }
+.demo-cleanup-row { display: flex; align-items: center; gap: 9px; min-height: 42px; padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.demo-cleanup-row:last-child { border-bottom: 0; }
+.demo-cleanup-row input, .demo-confirm-row input { accent-color: var(--green); }
+.demo-cleanup-row span { display: grid; gap: 2px; min-width: 0; }
+.demo-cleanup-row strong { overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.demo-cleanup-row small { color: var(--muted); font-size: 8px; }
+.demo-confirm-row { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .migration-compare { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 14px 0; }
 .migration-compare > div { display: grid; align-content: start; gap: 6px; padding: 12px; background: var(--soft); border-radius: 12px; }
 .migration-compare strong { font-size: 10px; }
