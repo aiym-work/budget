@@ -121,12 +121,13 @@
     state.profiles=clone(profiles||[]);
     if(!state.profiles.some(p=>p.id===state.current))state.current=state.profiles[0]?.id||'';
     householdRevision=Number(revision)||0;syncBaseProfiles=cloudProfiles();syncPaused=false;pendingMutation=null;
-    document.body.classList.toggle('dark',state.theme==='dark');localStorage.setItem(KEY,JSON.stringify(state));render();
+    document.body.classList.toggle('dark',state.theme==='dark');localStorage.setItem(KEY,JSON.stringify(state));render();document.body.classList.remove('cloud-hydrating');
   }
   function showCloudReview(remote,conflict){
     pendingCloudReview=remote;syncPaused=true;
     updateAccountUI(conflict?'Sync paused · review the saved copies before continuing.':'Review both saved copies before syncing.',conflict?'error':'ready');
     openModal(conflict?'Review sync conflict':'Review household data','<p class="migration-copy">'+(conflict?'Both devices changed the same item, so sync paused to protect both copies.':'This account has data saved on this device and a shared household copy. Choose after reviewing both.')+' Your local copy is kept until you confirm a choice.</p><div class="migration-compare"><div><strong>This device</strong><small>'+esc(countText({profiles:state.profiles}))+'</small></div><div><strong>Shared household</strong><small>'+esc(countText(remote.state))+'</small></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cloud-choice="cancel">Review later</button><button type="button" class="button button-primary" data-cloud-choice="shared">Use shared copy &amp; keep device backup</button></div>',false);
+    document.body.classList.remove('cloud-hydrating');
   }
   function mergeSnapshots(base,local,remote){
     const audit=new Set(['authorId','authorName','createdAt','updatedBy','updatedByName','updatedAt']);
@@ -203,11 +204,11 @@
     householdId=data.household&&data.household.id||null;householdMembers=data.members||[];
     const mine=householdMembers.find(m=>m.userId===cloudUser.id);memberDisplayName=mine&&mine.displayName||'';
     if(data.preferences){if(data.preferences.theme)state.theme=data.preferences.theme;if(data.preferences.current)state.current=data.preferences.current;if(data.preferences.demoCleanupDone){demoCleanupDone=true;localStorage.setItem(DEMO_CLEANUP_DONE_KEY,'done')}}
-    if(!householdId){pendingLegacyData=data.legacyData&&Array.isArray(data.legacyData.profiles)?data.legacyData:null;syncBaseProfiles=null;updateAccountUI('Signed in. Create a household or accept an invitation to enable shared saving.','ready');renderSettings();return}
+    if(!householdId){pendingLegacyData=data.legacyData&&Array.isArray(data.legacyData.profiles)?data.legacyData:null;syncBaseProfiles=null;updateAccountUI('Signed in. Create a household or accept an invitation to enable shared saving.','ready');render();renderSettings();document.body.classList.remove('cloud-hydrating');return}
     const remote={state:data.state||{profiles:[]},revision:Number(data.revision)||0};
     const savedOutbox=outboxKey()&&localStorage.getItem(outboxKey());
     if(savedOutbox){
-      try{const queued=JSON.parse(savedOutbox);if(queued&&typeof queued.id==='string'&&Array.isArray(queued.data)&&Array.isArray(queued.base)){pendingMutation=queued;householdRevision=remote.revision;syncBaseProfiles=clone(queued.base);await syncToCloud();if(!syncPaused){await watchCloud();if(!pendingMutation)updateAccountUI('Saved · this device is synced with the household.','ready')}renderSettings();return}}catch(error){updateAccountUI('Saved changes could not be retried yet. The local copy is preserved. '+(error.message||''),'error');renderSettings();return}
+      try{const queued=JSON.parse(savedOutbox);if(queued&&typeof queued.id==='string'&&Array.isArray(queued.data)&&Array.isArray(queued.base)){pendingMutation=queued;householdRevision=remote.revision;syncBaseProfiles=clone(queued.base);await syncToCloud();if(!syncPaused){await watchCloud();if(!pendingMutation)updateAccountUI('Saved · this device is synced with the household.','ready')}renderSettings();document.body.classList.remove('cloud-hydrating');return}}catch(error){updateAccountUI('Saved changes could not be retried yet. The local copy is preserved. '+(error.message||''),'error');renderSettings();document.body.classList.remove('cloud-hydrating');return}
     }
     if(canonical(state.profiles)!==canonical(remote.state.profiles))showCloudReview(remote);
     else{setCloudData(remote.state.profiles,remote.revision);await watchCloud();updateAccountUI('Connected · changes save automatically.','ready')}
@@ -216,7 +217,7 @@
   async function hydrateCloud(user){
     cloudUser=user;syncPaused=false;pendingMutation=null;updateAccountUI('Checking your shared household…','pending');
     try{const data=await rpc('get_my_household',{});await loadHouseholdPayload(data)}
-    catch(error){updateAccountUI('Your account is signed in, but the household schema could not load. Run supabase/schema.sql, then sign in again. '+(error.message||''),'error')}
+    catch(error){updateAccountUI('Your account is signed in, but the household schema could not load. Run supabase/schema.sql, then sign in again. '+(error.message||''),'error');document.body.classList.remove('cloud-hydrating')}
   }
   async function saveMemberSettings(){
     if(!householdId||!supabaseClient||!cloudUser)return;
@@ -225,7 +226,7 @@
   }
   async function initializeSupabase(){
     const config=window.TALLY_SUPABASE_CONFIG||{};
-    if(!window.supabase||!config.url||!config.publishableKey){updateAccountUI('Supabase is not connected yet. Add the project URL and publishable key in environment settings to enable sync.');return}
+    if(!window.supabase||!config.url||!config.publishableKey){updateAccountUI('Supabase is not connected yet. Add the project URL and publishable key in environment settings to enable sync.');document.body.classList.remove('cloud-hydrating');return}
     try{
       supabaseClient=window.supabase.createClient(config.url,config.publishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
       updateAccountUI('Supabase is ready. Sign in or create an account.','ready');
@@ -237,7 +238,8 @@
       });
       const result=await supabaseClient.auth.getSession();if(result.error)throw result.error;
       if(result.data.session)await hydrateCloud(result.data.session.user);
-    }catch(error){supabaseClient=null;updateAccountUI('Supabase setup could not start. Check the project URL and publishable key. '+(error.message||''),'error')}
+      else document.body.classList.remove('cloud-hydrating');
+    }catch(error){supabaseClient=null;updateAccountUI('Supabase setup could not start. Check the project URL and publishable key. '+(error.message||''),'error');document.body.classList.remove('cloud-hydrating')}
   }
   async function signIn(){
     if(!supabaseClient)return;
@@ -765,8 +767,8 @@
     }
     if(f.id==='categoryForm'){
       if(!p){openProfileForm();return}p.categories=p.categories||[];p.transactions=p.transactions||[];
-      const id=f.dataset.id,old=id&&cat(id),obj={id:id||uid(),name:fd.get('name').trim(),type:f.dataset.type,parentId:fd.get('parentId')||'',icon:icon,color:color,archived:!!(old&&old.archived)};
-      if(Number(fd.get('budget'))>0)obj.budget=Number(fd.get('budget'));const i=p.categories.findIndex(c=>c.id===id);if(i<0)p.categories.push(obj);else p.categories[i]=obj;save();closeModal();render();toast('Category saved');return;
+      const id=f.dataset.id,old=id&&cat(id),obj=Object.assign({},old||{},{id:id||uid(),name:fd.get('name').trim(),type:f.dataset.type,parentId:fd.get('parentId')||'',icon:icon,color:color,archived:!!(old&&old.archived)});
+      if(f.dataset.type==='expense'){if(Number(fd.get('budget'))>0)obj.budget=Number(fd.get('budget'));else delete obj.budget}const i=p.categories.findIndex(c=>c.id===id);if(i<0)p.categories.push(obj);else p.categories[i]=obj;save();closeModal();render();toast('Category saved');return;
     }
     if(f.id==='walletForm'){
       if(!p){openProfileForm();return}p.wallets=p.wallets||[];
@@ -822,6 +824,8 @@
     else updateAccountUI('Internet restored.','ready');
   });
   if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
-  if('serviceWorker' in navigator)navigator.serviceWorker.register(new URL('./service-worker.js',window.location.href),{scope:new URL('./',window.location.href).pathname}).catch(()=>{});
+  if('serviceWorker' in navigator)navigator.serviceWorker.register(new URL('./service-worker.js',window.location.href),{scope:new URL('./',window.location.href).pathname,updateViaCache:'none'}).catch(()=>{});
+  const cloudConfig=window.TALLY_SUPABASE_CONFIG||{};
+  document.body.classList.toggle('cloud-hydrating',!!navigator.onLine&&!!window.supabase&&!!cloudConfig.url&&!!cloudConfig.publishableKey);
   document.body.classList.toggle('dark',state.theme==='dark');render();updateAccountUI(localRecoverySaved?'Sync failed · unreadable local data was preserved in browser recovery storage. Export current data before continuing.':navigator.onLine?'Connecting to Supabase…':'Offline · saved on this device.',localRecoverySaved?'error':navigator.onLine?'pending':'offline');initializeSupabase();
 })();

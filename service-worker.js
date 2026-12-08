@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tally-shell-v4';
+const CACHE_NAME = 'tally-shell-v5';
 const SHELL = [
   './',
   './index.html',
@@ -33,11 +33,8 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  event.respondWith(caches.match(request).then(cached => {
-    const update = fetch(request).then(response => {
-      if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
-      return response;
-    });
-    return cached || update.catch(() => Response.error());
-  }));
+  event.respondWith(fetch(new Request(request, {cache: 'no-store'})).then(response => {
+    if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
+    return response;
+  }).catch(() => caches.match(request).then(cached => cached || Response.error())));
 });
