@@ -29,8 +29,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _site/vendor
-          cp index.html app.js styles.css _site/
-          cp vendor/supabase.min.js vendor/SUPABASE-LICENSE.txt _site/vendor/
+          cp index.html app.js styles.css manifest.webmanifest service-worker.js _site/
+          cp vendor/supabase.min.js vendor/SUPABASE-LICENSE.txt vendor/exceljs.min.js vendor/EXCELJS-LICENSE.txt _site/vendor/
+          mkdir -p _site/icons
+          cp icons/tally.svg _site/icons/
           touch _site/.nojekyll
           python3 - <<'PY'
           import base64
@@ -42,9 +44,15 @@ jobs:
           url = os.environ.get("SUPABASE_URL", "")
           key = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")
 
+          if not url or not key:
+              sys.exit("Supabase deployment settings are missing. Add the repository Actions secrets SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY before deploying.")
+          if not url.startswith("https://") or not url.endswith(".supabase.co"):
+              sys.exit("SUPABASE_URL must be the HTTPS URL of the Supabase project.")
+
           if key.startswith("sb_secret_"):
               sys.exit("Refusing to publish a Supabase secret key. Use a publishable key.")
 
+          safe_key = key.startswith("sb_publishable_")
           parts = key.split(".")
           if len(parts) == 3:
               try:
@@ -54,6 +62,9 @@ jobs:
                   claims = {}
               if claims.get("role") == "service_role":
                   sys.exit("Refusing to publish a service_role JWT. Use a publishable key.")
+              safe_key = safe_key or claims.get("role") == "anon"
+          if not safe_key:
+              sys.exit("Refusing to publish an unrecognized Supabase key. Use a publishable key or legacy anon key.")
 
           config = {"url": url, "publishableKey": key}
           source = "window.TALLY_SUPABASE_CONFIG = " + json.dumps(config) + ";\n"

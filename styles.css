@@ -209,6 +209,13 @@ select { height: 34px; padding: 0 9px; border: 1px solid var(--line); border-rad
 .sync-status.ready:before { background: #50a46d; }
 .sync-status.error { border-color: #eedad7; background: #fff6f4; color: #9c544d; }
 .sync-status.error:before { background: #c67268; }
+.sync-status.pending { border-color: #e8dfc9; background: #fbf7ec; color: #8b723b; }
+.sync-status.pending:before { background: #c5a34e; }
+.sync-status.offline { border-color: #dce3e6; background: #f1f4f5; color: #63747c; }
+.sync-status.offline:before { background: #81939a; }
+.sync-dot[data-sync-state="pending"] { background: #c5a34e; }
+.sync-dot[data-sync-state="offline"] { background: #81939a; }
+.sync-dot[data-sync-state="failed"] { background: #c67268; }
 .auth-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
 .form-field { display: grid; gap: 5px; margin-bottom: 8px; }
 .form-field label { color: var(--muted); font-size: 8px; font-weight: 600; }
@@ -224,6 +231,9 @@ select { height: 34px; padding: 0 9px; border: 1px solid var(--line); border-rad
 .sync-chip strong { font-size: 8px; font-weight: 600; }
 .sync-chip small { color: var(--muted); font-size: 8px; }
 .storage-footnote { display: none; }
+.backup-note { display: block; margin-top: 7px; color: var(--muted); font-size: 8px; line-height: 1.45; }
+.archived-heading { margin: 14px 0 5px; color: var(--muted); font-size: 8px; letter-spacing: .06em; }
+.archived-row { opacity: .76; }
 
 .modal-backdrop { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(20, 31, 24, .34); backdrop-filter: blur(3px); }
 .modal { width: min(460px, 100%); max-height: min(90vh, 720px); overflow: auto; padding: 19px; border-radius: 15px; background: var(--surface); box-shadow: var(--shadow); }
@@ -282,6 +292,8 @@ body.dark .add-button:hover { background: #385440; }
 body.dark .profile-avatar { background: #2c4433; color: #c1e0c7; }
 body.dark .sync-status.ready { border-color: #3d5a43; background: #25392b; color: #b8d8be; }
 body.dark .sync-status.error { border-color: #5a403e; background: #392b29; color: #e4b7b1; }
+body.dark .sync-status.pending { border-color: #5a4f37; background: #352f23; color: #e1cf9c; }
+body.dark .sync-status.offline { border-color: #3e4a50; background: #283237; color: #c0cdd1; }
 body.dark .donut-chart:after { background: var(--surface); }
 body.dark .chart-label { fill: #9ba69e; }
 body.dark .category-card:hover, body.dark .wallet-card:hover { background: #29332d; }

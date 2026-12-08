@@ -9,10 +9,17 @@
   const dateOffset = (months,day) => { const d=new Date(today.getFullYear(),today.getMonth()+months,day||1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const DEMO_CLEANUP_DONE_KEY='tally-demo-cleanup-v1';
+  const OUTBOX_PREFIX=KEY+'-outbox-v1-';
   const starter = () => ({theme:'light',current:'',profiles:[]});
-  let state;
-  try { state=JSON.parse(localStorage.getItem(KEY)) || starter(); } catch (_) { state=starter(); }
-  if (!state || typeof state!=='object' || !Array.isArray(state.profiles)) state=starter();
+  let state, localRecoverySaved=false;
+  try { state=JSON.parse(localStorage.getItem(KEY)) || starter(); } catch (_) {
+    const raw=localStorage.getItem(KEY);if(raw){try{localStorage.setItem(KEY+'-recovery-'+new Date().toISOString().replace(/[:.]/g,'-'),JSON.stringify({format:'tally-corrupt-local-recovery',savedAt:new Date().toISOString(),raw}));localRecoverySaved=true}catch(__){}}
+    state=starter();
+  }
+  if (!state || typeof state!=='object' || !Array.isArray(state.profiles)) {
+    try{localStorage.setItem(KEY+'-recovery-'+new Date().toISOString().replace(/[:.]/g,'-'),JSON.stringify({format:'tally-corrupt-local-recovery',savedAt:new Date().toISOString(),raw:localStorage.getItem(KEY)}));localRecoverySaved=true}catch(_){}
+    state=starter();
+  }
   let view='overview', reportSection='overview', month=new Date(today.getFullYear(),today.getMonth(),1), color='#7ca984', icon='✦', toastTimer;
   let moneyGesture=null, suppressDraggedClick=false, suppressClickTimer=null, categoryArrangeMode=false;
   let supabaseClient=null, cloudUser=null, syncTimer=null, syncing=false, syncAgain=false, cloudChannel=null;
@@ -20,7 +27,22 @@
   let pendingMutation=null, pendingCloudReview=null, pendingLegacyData=null, pendingHouseholdName='Household', pendingRestore=null;
   let demoCleanupDone=localStorage.getItem(DEMO_CLEANUP_DONE_KEY)==='done';
   const profile=()=>state.profiles.find(p=>p.id===state.current)||state.profiles[0]||null;
-  const save=()=>{localStorage.setItem(KEY,JSON.stringify(state));if(supabaseClient&&cloudUser){clearTimeout(syncTimer);syncTimer=setTimeout(()=>{syncTimer=null;syncToCloud()},650);if(householdId)scheduleMemberSettings()}};
+  const outboxKey=()=>householdId&&cloudUser?OUTBOX_PREFIX+cloudUser.id+'-'+householdId:null;
+  function persistOutbox(){const key=outboxKey();if(key&&pendingMutation){try{localStorage.setItem(key,JSON.stringify(pendingMutation));return true}catch(error){return false}}return true}
+  function clearOutbox(){const key=outboxKey();if(key)localStorage.removeItem(key);pendingMutation=null}
+  function prepareMutation(){
+    if(!householdId||!cloudUser||syncPaused)return;
+    if(!pendingMutation)pendingMutation={id:uid(),expected:householdRevision,data:cloudProfiles(),base:clone(syncBaseProfiles||[]),attempted:false};
+    else if(!pendingMutation.attempted&&!syncing)pendingMutation.data=cloudProfiles();
+    return persistOutbox();
+  }
+  const save=()=>{
+    try{localStorage.setItem(KEY,JSON.stringify(state))}catch(error){updateAccountUI('Could not save to browser storage. Your current screen still has the data; download a JSON backup and free browser storage. '+(error.message||''),'error');toast('Browser storage is full · download a backup');return}
+    if(supabaseClient&&cloudUser){
+      if(householdId&&!syncPaused){const durable=prepareMutation();updateAccountUI(durable?'Your changes are queued and will save automatically.':'The retry request could not be saved for offline recovery. Export a backup now.',durable?'pending':'error');clearTimeout(syncTimer);syncTimer=setTimeout(()=>{syncTimer=null;syncToCloud()},650)}
+      if(householdId)scheduleMemberSettings();
+    }
+  };
   const canonical=(value)=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':value&&typeof value==='object'?'{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}':JSON.stringify(value);
   const clone=(value)=>JSON.parse(JSON.stringify(value));
   const cloudProfiles=()=>clone(state.profiles);
@@ -28,7 +50,7 @@
   function scheduleMemberSettings(){clearTimeout(memberSettingsTimer);memberSettingsTimer=setTimeout(()=>saveMemberSettings().catch(e=>updateAccountUI('Budget saved, but preferences could not sync. '+(e.message||''),'error')),650)}
   async function rpc(name,args){const result=await supabaseClient.rpc(name,args);if(result.error)throw result.error;return result.data}
   const money=(n)=>new Intl.NumberFormat('en-US',{style:'currency',currency:profile()?.currency||'KZT',currencyDisplay:'narrowSymbol',maximumFractionDigits:0}).format(Number(n)||0);
-  const cats=(type)=>(profile()?.categories||[]).filter(c=>c.type===type);
+  const cats=(type,includeArchived=false)=>(profile()?.categories||[]).filter(c=>c.type===type&&(includeArchived||!c.archived));
   const cat=(id)=>(profile()?.categories||[]).find(c=>c.id===id);
   const wallet=(id)=>(profile()?.wallets||[]).find(w=>w.id===id);
   const keyMonth=(d)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
@@ -42,7 +64,14 @@
   const saveRender=()=>{save();render();};
   function updateAccountUI(message,kind){
     const status=$('#syncStatus');if(!status)return;
-    if(message!==undefined){status.textContent=message;status.className='sync-status'+(kind?' '+kind:'')}
+    if(message!==undefined){
+      const offline=!navigator.onLine||kind==='offline', pending=kind==='pending'||/^(saving|syncing|checking|signing|creating|joining|reviewing|accepting|loading|restoring|inviting|preparing|connecting)/i.test(message);
+      const stateName=offline?'offline':kind==='error'?'failed':pending?'pending':'saved';
+      const label={saved:'Saved',offline:'Offline',pending:'Pending',failed:'Sync failed'}[stateName];
+      status.textContent=label+' · '+message;status.dataset.syncState=stateName;status.className='sync-status '+(stateName==='saved'?'ready':stateName==='failed'?'error':stateName);
+      $('.sync-chip strong').textContent=label;$('.sync-chip small').textContent=stateName==='saved'?(householdId?'Changes synced across household devices':'Saved on this device'):stateName==='offline'?'Changes saved on this device · waiting for internet':stateName==='pending'?'Saving changes securely':'Your local copy is safe · retry available';
+      $('.sync-dot').dataset.syncState=stateName;
+    }
     const form=$('#authForm'),signed=$('#signedInActions'),panel=$('#householdPanel');
     form.hidden=!!cloudUser;signed.hidden=!cloudUser;panel.hidden=!cloudUser;
     if(cloudUser){$('#signedInLabel').textContent='Signed in as '+cloudUser.email;$('#memberDisplayName').value=memberDisplayName||cloudUser.user_metadata?.full_name||cloudUser.email.split('@')[0]}
@@ -52,8 +81,6 @@
     $('#householdSummary').textContent=householdId?'Shared budget · changes save automatically':'Create a shared household or accept a private invitation.';
     $('#householdMemberCount').textContent=householdId?householdMembers.length+' / 2':'';
     $('#householdMemberList').innerHTML=householdMembers.map(m=>'<div class="household-member"><span class="profile-avatar">'+esc(initials(m.displayName||'Member'))+'</span><span><strong>'+esc(m.displayName||'Member')+'</strong><small>'+esc(m.role==='owner'?'Owner':'Member')+(m.userId===cloudUser?.id?' · You':'')+'</small></span></div>').join('');
-    $('.sync-chip strong').textContent=householdId?'Synced with your household':cloudUser?'Signed in · household setup needed':'Saved on this device';
-    $('.sync-chip small').textContent=householdId?'Private · '+householdMembers.length+' member'+(householdMembers.length===1?'':'s'):cloudUser?'Local data is preserved':'Private · local storage';
     $('#storageFootnote').textContent=householdId?'Changes are saved to the shared household.':cloudUser?'Your local data stays on this device until you create or join a household.':'Saved on this device';
   }
   function createMigrationBackup(label){
@@ -64,6 +91,7 @@
   function counts(data){const ps=data&&Array.isArray(data.profiles)?data.profiles:[];return {profiles:ps.length,accounts:ps.reduce((n,p)=>n+(p.wallets||[]).length,0),categories:ps.reduce((n,p)=>n+(p.categories||[]).length,0),transactions:ps.reduce((n,p)=>n+(p.transactions||[]).length,0)}}
   function countText(data){const c=counts(data);return c.profiles+' profile'+(c.profiles===1?'':'s')+' · '+c.accounts+' accounts · '+c.categories+' categories · '+c.transactions+' transactions'}
   function setCloudData(profiles,revision){
+    clearOutbox();
     state.profiles=clone(profiles||[]);
     if(!state.profiles.some(p=>p.id===state.current))state.current=state.profiles[0]?.id||'';
     householdRevision=Number(revision)||0;syncBaseProfiles=cloudProfiles();syncPaused=false;pendingMutation=null;
@@ -106,23 +134,25 @@
   async function syncToCloud(){
     if(!supabaseClient||!cloudUser||!householdId||syncPaused)return false;
     if(syncing){syncAgain=true;return false}
+    if(!navigator.onLine){updateAccountUI('Changes are saved locally and will sync when internet returns.','offline');return false}
     clearTimeout(syncTimer);syncTimer=null;
-    syncing=true;updateAccountUI('Saving household changes…');
+    if(!pendingMutation&&canonical(state.profiles)===canonical(syncBaseProfiles||[])){updateAccountUI('All household changes are saved.','ready');return true}
+    prepareMutation();
+    syncing=true;updateAccountUI('Saving household changes…','pending');
     try{
-      if(!pendingMutation)pendingMutation={id:uid(),expected:householdRevision,data:cloudProfiles()};
-      const sent=pendingMutation;
+      const sent=clone(pendingMutation);pendingMutation.attempted=true;persistOutbox();
       const result=await rpc('save_household_state',{p_household_id:householdId,p_expected_revision:sent.expected,p_data:{profiles:sent.data},p_mutation_id:sent.id});
       if(result.conflict){
-        pendingMutation=null;
-        try{const merged=mergeSnapshots(syncBaseProfiles||[],cloudProfiles(),result.data.profiles);householdRevision=Number(result.revision);syncBaseProfiles=clone(result.data.profiles);state.profiles=merged;localStorage.setItem(KEY,JSON.stringify(state));render();syncAgain=true;}
-        catch(_){pendingCloudReview={state:result.data,revision:result.revision};updateAccountUI('Sync paused because the same data changed on both devices. Your local copy is still saved.','error');renderSettings();showCloudReview(pendingCloudReview,true)}
+        clearOutbox();
+        try{const merged=mergeSnapshots(sent.base||syncBaseProfiles||[],cloudProfiles(),result.data.profiles);householdRevision=Number(result.revision);syncBaseProfiles=clone(result.data.profiles);state.profiles=merged;localStorage.setItem(KEY,JSON.stringify(state));render();syncAgain=canonical(merged)!==canonical(result.data.profiles);updateAccountUI('Changes merged with the newer household revision.','ready');}
+        catch(_){pendingCloudReview={state:result.data,revision:result.revision};updateAccountUI('The same item changed on both devices. Review the saved copies to resolve it.','error');renderSettings();showCloudReview(pendingCloudReview,true)}
       }else{
         const merged=mergeSnapshots(sent.data,cloudProfiles(),result.data.profiles);
-        householdRevision=Number(result.revision);syncBaseProfiles=clone(result.data.profiles);state.profiles=merged;pendingMutation=null;localStorage.setItem(KEY,JSON.stringify(state));
+        householdRevision=Number(result.revision);syncBaseProfiles=clone(result.data.profiles);state.profiles=merged;clearOutbox();localStorage.setItem(KEY,JSON.stringify(state));
         updateAccountUI('Saved just now · watching for household updates.','ready');
         if(canonical(state.profiles)!==canonical(syncBaseProfiles)){syncAgain=true;render()}
       }
-    }catch(error){updateAccountUI('Could not sync. Your changes remain saved on this device. '+(error.message||''),'error')}
+    }catch(error){updateAccountUI('Could not sync. Your local copy and retry request remain saved. '+(error.message||''),navigator.onLine?'error':'offline')}
     finally{syncing=false;if(syncAgain){syncAgain=false;clearTimeout(syncTimer);syncTimer=setTimeout(()=>{syncTimer=null;syncToCloud()},280)}}
   }
   async function watchCloud(){
@@ -149,12 +179,16 @@
     if(data.preferences){if(data.preferences.theme)state.theme=data.preferences.theme;if(data.preferences.current)state.current=data.preferences.current;if(data.preferences.demoCleanupDone){demoCleanupDone=true;localStorage.setItem(DEMO_CLEANUP_DONE_KEY,'done')}}
     if(!householdId){pendingLegacyData=data.legacyData&&Array.isArray(data.legacyData.profiles)?data.legacyData:null;syncBaseProfiles=null;updateAccountUI('Signed in. Create a household or accept an invitation to enable shared saving.','ready');renderSettings();return}
     const remote={state:data.state||{profiles:[]},revision:Number(data.revision)||0};
+    const savedOutbox=outboxKey()&&localStorage.getItem(outboxKey());
+    if(savedOutbox){
+      try{const queued=JSON.parse(savedOutbox);if(queued&&typeof queued.id==='string'&&Array.isArray(queued.data)&&Array.isArray(queued.base)){pendingMutation=queued;householdRevision=remote.revision;syncBaseProfiles=clone(queued.base);await syncToCloud();if(!syncPaused){await watchCloud();if(!pendingMutation)updateAccountUI('Saved · this device is synced with the household.','ready')}renderSettings();return}}catch(error){updateAccountUI('Saved changes could not be retried yet. The local copy is preserved. '+(error.message||''),'error');renderSettings();return}
+    }
     if(canonical(state.profiles)!==canonical(remote.state.profiles))showCloudReview(remote);
     else{setCloudData(remote.state.profiles,remote.revision);await watchCloud();updateAccountUI('Connected · changes save automatically.','ready')}
     renderSettings();
   }
   async function hydrateCloud(user){
-    cloudUser=user;syncPaused=false;updateAccountUI('Checking your shared household…');
+    cloudUser=user;syncPaused=false;pendingMutation=null;updateAccountUI('Checking your shared household…','pending');
     try{const data=await rpc('get_my_household',{});await loadHouseholdPayload(data)}
     catch(error){updateAccountUI('Your account is signed in, but the household schema could not load. Run supabase/schema.sql, then sign in again. '+(error.message||''),'error')}
   }
@@ -199,8 +233,11 @@
   }
   function dataDownload(filename,body,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
   const spreadsheetSafe=(value)=>{if(typeof value==='number')return value;const s=String(value??'');return /^[\s]*[=+\-@]/.test(s)?"'"+s:s};
-  function backupObject(source){return {format:'tally-backup',version:2,exportedAt:new Date().toISOString(),household:source==='shared'&&householdId?{id:householdId,members:householdMembers.map(m=>({displayName:m.displayName,role:m.role}))}:null,state:clone(state)}}
-  function downloadJsonBackup(){dataDownload('tally-backup-'+date()+'.json',JSON.stringify(backupObject('shared'),null,2),'application/json');toast('JSON backup downloaded')}
+  function backupObject(source){return {format:'tally-backup',version:3,exportedAt:new Date().toISOString(),household:source==='shared'&&householdId?{id:householdId,members:householdMembers.map(m=>({displayName:m.displayName,role:m.role}))}:null,state:clone(state)}}
+  async function downloadJsonBackup(){
+    try{await refreshLatestForExport()}catch(error){updateAccountUI('Could not refresh cloud data. The local saved copy is available in this backup. '+(error.message||''),'error')}
+    dataDownload('tally-backup-'+date()+'.json',JSON.stringify(backupObject('shared'),null,2),'application/json');toast('Complete JSON backup downloaded');
+  }
   function beginCreateHousehold(name){
     pendingHouseholdName=String(name||'Household').trim()||'Household';
     const local=state,legacy=pendingLegacyData;
@@ -236,35 +273,82 @@
   function openStatisticsExport(){
     const from=dateOffset(0,1),to=date();
     const scopes=['<option value="household">Combined household</option>'].concat(householdMembers.map(m=>'<option value="'+esc(m.userId)+'">'+esc(m.displayName||'Member')+'</option>')).join('');
-    openModal('Export Statistics','<form id="statisticsExportForm"><div class="form-grid"><div class="form-field"><label for="exportFrom">From</label><input id="exportFrom" name="from" type="date" value="'+from+'" required></div><div class="form-field"><label for="exportTo">To</label><input id="exportTo" name="to" type="date" value="'+to+'" required></div><div class="form-field full"><label for="exportScope">Include</label><select id="exportScope" name="scope">'+(householdId?scopes:'<option value="local">Current profile</option>')+'</select></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="submit" class="button button-primary" name="format" value="csv">Export CSV</button><button type="button" class="button button-outline" data-export-format="excel">Export Excel</button></div></form>',false);
+    openModal('Export Statistics','<form id="statisticsExportForm"><div class="form-field"><label for="exportRangeMode">Period</label><select id="exportRangeMode" name="rangeMode"><option value="range">Selected date range</option><option value="all">Entire history</option></select></div><div class="form-grid"><div class="form-field"><label for="exportFrom">From</label><input id="exportFrom" name="from" type="date" value="'+from+'" required></div><div class="form-field"><label for="exportTo">To</label><input id="exportTo" name="to" type="date" value="'+to+'" required></div><div class="form-field full"><label for="exportScope">Include</label><select id="exportScope" name="scope">'+(householdId?scopes:'<option value="local">Current profile</option>')+'</select></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="submit" class="button button-outline" name="format" value="csv">Export CSV</button><button type="button" class="button button-primary" data-export-format="excel">Export .xlsx</button></div></form>',false);
+    $('#exportRangeMode').addEventListener('change',e=>{$('#exportFrom').disabled=e.target.value==='all';$('#exportTo').disabled=e.target.value==='all'});
   }
-  function exportStatistics(from,to,scope,format){
-    let profiles=state.profiles.slice();if(!householdId||scope==='local')profiles=[profile()];
-    const records=profiles.flatMap(p=>(p.transactions||[]).map(t=>({p,t}))).filter(x=>x.t.date>=from&&x.t.date<=to&&(scope==='household'||scope==='local'||x.t.authorId===scope));
+  async function refreshLatestForExport(){
+    if(!householdId||!cloudUser||!supabaseClient||!navigator.onLine)return;
+    if(pendingMutation||canonical(state.profiles)!==canonical(syncBaseProfiles||[]))await syncToCloud();
+    if(syncPaused)throw new Error('Resolve the household sync review before exporting shared data.');
+    const latest=await rpc('get_my_household',{}),revision=Number(latest.revision)||0;
+    if(revision>householdRevision){
+      const merged=mergeSnapshots(syncBaseProfiles||[],cloudProfiles(),latest.state?.profiles||[]);
+      householdRevision=revision;syncBaseProfiles=clone(latest.state?.profiles||[]);state.profiles=merged;localStorage.setItem(KEY,JSON.stringify(state));render();
+      if(canonical(merged)!==canonical(syncBaseProfiles))await syncToCloud();
+    }
+  }
+  async function exportStatistics(from,to,scope,format,entire){
+    try{await refreshLatestForExport()}catch(error){updateAccountUI('Could not refresh the latest household copy. The local saved copy is still available. '+(error.message||''),'error')}
+    let profiles=state.profiles.slice();if(!householdId||scope==='local')profiles=profile()?[profile()]:[];
+    const records=profiles.flatMap(p=>(p.transactions||[]).map(t=>({p,t}))).filter(x=>(entire||x.t.date>=from&&x.t.date<=to)&&(scope==='household'||scope==='local'||x.t.authorId===scope));
+    if(entire){const dates=records.map(x=>x.t.date).filter(Boolean).sort();from=dates[0]||'all';to=dates[dates.length-1]||'history'}
     const rows=[['date','type','description','profile','category','account','to_account','currency','amount','author','created_at']];
-    records.sort((a,b)=>a.t.date.localeCompare(b.t.date)).forEach(({p,t})=>rows.push([t.date,t.type,t.name||'',p.name||'',(p.categories||[]).find(c=>c.id===t.categoryId)?.name||'',(p.wallets||[]).find(w=>w.id===t.walletId)?.name||'',(p.wallets||[]).find(w=>w.id===t.toWalletId)?.name||'',p.currency||'KZT',t.amount,t.authorName||'',t.createdAt||'']));
+    records.sort((a,b)=>a.t.date.localeCompare(b.t.date)).forEach(({p,t})=>rows.push([t.date,t.type,t.name||'',p.name||'',(p.categories||[]).find(c=>c.id===t.categoryId)?.name||t.categoryName||'',(p.wallets||[]).find(w=>w.id===t.walletId)?.name||t.walletName||'',(p.wallets||[]).find(w=>w.id===t.toWalletId)?.name||t.toWalletName||'',p.currency||'KZT',t.amount,t.authorName||'',t.createdAt||'']));
     const totals=new Map();records.forEach(({p,t})=>{const cur=p.currency||'KZT',v=totals.get(cur)||{income:0,expenses:0};if(t.type==='income')v.income+=Number(t.amount||0);if(t.type==='expense')v.expenses+=Number(t.amount||0);totals.set(cur,v)});
-    const summary=[['period',from+' to '+to],['scope',scope==='household'?'Combined household':scope==='local'?'Current profile':householdMembers.find(m=>m.userId===scope)?.displayName||'Member'],...Array.from(totals,([cur,v])=>[['income · '+cur,v.income],['expenses · '+cur,v.expenses],['net · '+cur,v.income-v.expenses]]).flat(),['transactions',records.length]];
+    const scopeName=scope==='household'?'Combined household':scope==='local'?'Current profile':householdMembers.find(m=>m.userId===scope)?.displayName||'Member';
+    const summary=[['period',entire?'Entire history':from+' to '+to],['scope',scopeName],...Array.from(totals,([cur,v])=>[['income · '+cur,v.income],['expenses · '+cur,v.expenses],['net · '+cur,v.income-v.expenses]]).flat(),['transactions',records.length]];
     if(format==='excel'){
-      const html='<html><head><meta charset="utf-8"></head><body><table><tr><th>Statistic</th><th>Value</th></tr>'+summary.map(r=>'<tr>'+r.map(v=>'<td>'+esc(spreadsheetSafe(v))+'</td>').join('')+'</tr>').join('')+'</table><table><tr>'+rows[0].map(v=>'<th>'+esc(spreadsheetSafe(v))+'</th>').join('')+'</tr>'+rows.slice(1).map(r=>'<tr>'+r.map(v=>'<td>'+esc(spreadsheetSafe(v))+'</td>').join('')+'</tr>').join('')+'</table></body></html>';
-      dataDownload('tally-statistics-'+from+'-to-'+to+'.xls','\ufeff'+html,'application/vnd.ms-excel;charset=utf-8');
+      if(!window.ExcelJS)throw new Error('The Excel workbook library did not load.');
+      const workbook=new ExcelJS.Workbook();workbook.creator='Tally';workbook.created=new Date();workbook.modified=new Date();
+      const addSheet=(name,headers,body)=>{const sheet=workbook.addWorksheet(name);sheet.addRow(headers);body.forEach(row=>sheet.addRow(row));sheet.views=[{state:'frozen',ySplit:1}];sheet.autoFilter={from:{row:1,column:1},to:{row:1,column:Math.max(1,headers.length)}};sheet.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};sheet.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF367455'}};sheet.columns=headers.map((h,i)=>({width:Math.min(34,Math.max(12,String(h).length+3,...body.slice(0,80).map(r=>String(r[i]??'').length+2)))}));return sheet};
+      const names=(p,id)=>p.categories?.find(c=>c.id===id)?.name||'',walletName=(p,id)=>p.wallets?.find(w=>w.id===id)?.name||'';
+      const selectedTransactions=records.map(({p,t})=>({p,t}));
+      addSheet('Transactions',['Date','Type','Description','Profile','Category','Account','To account','Currency','Amount','Author','Created at','Last edited by','Last edited at'],selectedTransactions.map(({p,t})=>[t.date,t.type,t.name||'',p.name||'',names(p,t.categoryId)||t.categoryName||'',walletName(p,t.walletId)||t.walletName||'',walletName(p,t.toWalletId)||t.toWalletName||'',p.currency||'KZT',Number(t.amount||0),t.authorName||'',t.createdAt||'',t.updatedByName||'',t.updatedAt||'']));
+      addSheet('Accounts',['Profile','Account','Icon','Color','Balance','Currency','Archived'],profiles.flatMap(p=>(p.wallets||[]).map(w=>[p.name||'',w.name||'',w.icon||'',w.color||'',Number(w.balance||0),p.currency||'KZT',!!w.archived])));
+      addSheet('Categories',['Profile','Category','Type','Parent','Icon','Color','Monthly budget','Archived'],profiles.flatMap(p=>(p.categories||[]).map(c=>[p.name||'',c.name||'',c.type||'',names(p,c.parentId)||'',c.icon||'',c.color||'',Number(c.budget||0),!!c.archived])));
+      addSheet('Income',['Date','Description','Profile','Income source','Account','Currency','Amount','Author'],selectedTransactions.filter(({t})=>t.type==='income').map(({p,t})=>[t.date,t.name||'',p.name||'',names(p,t.categoryId)||t.categoryName||'',walletName(p,t.walletId)||t.walletName||'',p.currency||'KZT',Number(t.amount||0),t.authorName||'']));
+      addSheet('Expenses',['Date','Description','Profile','Category','Account','Currency','Amount','Author'],selectedTransactions.filter(({t})=>t.type==='expense').map(({p,t})=>[t.date,t.name||'',p.name||'',names(p,t.categoryId)||t.categoryName||'',walletName(p,t.walletId)||t.walletName||'',p.currency||'KZT',Number(t.amount||0),t.authorName||'']));
+      addSheet('Budgets',['Profile','Category','Currency','Monthly limit','Archived'],profiles.flatMap(p=>(p.categories||[]).filter(c=>Number(c.budget)>0).map(c=>[p.name||'',c.name||'',p.currency||'KZT',Number(c.budget),!!c.archived])));
+      addSheet('Debts',['Profile','Name','Direction','Remaining amount','Note'],profiles.flatMap(p=>(p.debts||[]).map(d=>[p.name||'',d.name||'',d.direction||'',Number(d.amount||0),d.note||''])));
+      const months=new Map();selectedTransactions.forEach(({p,t})=>{if(!t.date)return;const key=(p.id||p.name)+'|'+p.currency+'|'+t.date.slice(0,7),row=months.get(key)||{profile:p.name||'',currency:p.currency||'KZT',month:t.date.slice(0,7),income:0,expenses:0,transfers:0,count:0};if(t.type==='income')row.income+=Number(t.amount||0);if(t.type==='expense')row.expenses+=Number(t.amount||0);if(t.type==='transfer')row.transfers+=Number(t.amount||0);row.count++;months.set(key,row)});
+      addSheet('Monthly Statistics',['Profile','Currency','Month','Income','Expenses','Net','Transfers','Transactions'],Array.from(months.values()).sort((a,b)=>a.month.localeCompare(b.month)).map(m=>[m.profile,m.currency,m.month,m.income,m.expenses,m.income-m.expenses,m.transfers,m.count]));
+      const buffer=await workbook.xlsx.writeBuffer();dataDownload('tally-statistics-'+(entire?'all-history':from+'-to-'+to)+'.xlsx',buffer,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     }else{const csv=[...summary,...rows].map(r=>r.map(v=>'"'+String(spreadsheetSafe(v)).replace(/"/g,'""')+'"').join(',')).join('\r\n');dataDownload('tally-statistics-'+from+'-to-'+to+'.csv','\ufeff'+csv,'text/csv;charset=utf-8')}
-    closeModal();toast(format==='excel'?'Excel file downloaded':'CSV downloaded');
+    closeModal();toast(format==='excel'?'Excel workbook downloaded':'CSV downloaded');
+  }
+  function validateBackupState(incoming){
+    if(!incoming||typeof incoming!=='object'||Array.isArray(incoming)||!Array.isArray(incoming.profiles))throw new Error('The backup does not contain a profiles list.');
+    if(incoming.theme!==undefined&&!['light','dark'].includes(incoming.theme))throw new Error('The backup theme is invalid.');
+    const profileIds=new Set(),globalTransactionIds=new Set();
+    incoming.profiles.forEach((p,i)=>{
+      if(!p||typeof p!=='object'||typeof p.id!=='string'||!p.id||typeof p.name!=='string'||!p.name.trim())throw new Error('Profile '+(i+1)+' is missing its id or name.');
+      if(profileIds.has(p.id))throw new Error('Profile ids must be unique.');profileIds.add(p.id);
+      for(const key of ['wallets','categories','transactions','debts'])if(p[key]!==undefined&&!Array.isArray(p[key]))throw new Error('Profile '+p.name+' has an invalid '+key+' list.');
+      p.wallets=p.wallets||[];p.categories=p.categories||[];p.transactions=p.transactions||[];p.debts=p.debts||[];
+      const checkUnique=(items,label)=>{const ids=new Set();items.forEach(item=>{if(!item||typeof item.id!=='string'||!item.id||ids.has(item.id))throw new Error(label+' ids must be present and unique.');ids.add(item.id)})};
+      checkUnique(p.wallets,'Account');checkUnique(p.categories,'Category');checkUnique(p.debts,'Debt');
+      p.wallets.forEach(w=>{if(typeof w.name!=='string'||!w.name.trim()||!Number.isFinite(Number(w.balance)))throw new Error('An account name or balance is invalid.');w.balance=Number(w.balance)});
+      p.categories.forEach(c=>{if(typeof c.name!=='string'||!c.name.trim()||!['income','expense'].includes(c.type))throw new Error('A category name or type is invalid.');if(c.budget!==undefined&&(!Number.isFinite(Number(c.budget))||Number(c.budget)<0))throw new Error('A category budget must be zero or greater.');if(c.budget!==undefined)c.budget=Number(c.budget)});
+      p.transactions.forEach(t=>{if(!t||typeof t.id!=='string'||!t.id||globalTransactionIds.has(t.id))throw new Error('Transaction ids must be present and unique.');globalTransactionIds.add(t.id);const parsedDate=typeof t.date==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(t.date)?new Date(t.date+'T00:00:00Z'):null;if(!['income','expense','transfer'].includes(t.type)||!Number.isFinite(Number(t.amount))||Number(t.amount)<=0||!parsedDate||Number.isNaN(parsedDate.valueOf())||parsedDate.toISOString().slice(0,10)!==t.date)throw new Error('A transaction type, date, or amount is invalid.');t.amount=Number(t.amount)});
+      p.debts.forEach(d=>{if(typeof d.name!=='string'||!d.name.trim()||!['owed_to_me','owed_by_me'].includes(d.direction)||!Number.isFinite(Number(d.amount))||Number(d.amount)<0)throw new Error('A debt name, direction, or amount is invalid.');d.amount=Number(d.amount)});
+      if(p.currency!==undefined){try{new Intl.NumberFormat('en-US',{style:'currency',currency:p.currency})}catch(_){throw new Error('A profile currency code is invalid.')}}
+    });
+    if(incoming.current&&profileIds.size&&!profileIds.has(incoming.current))throw new Error('The selected profile is missing from the backup.');
+    return incoming;
   }
   function reviewRestore(data){
     const incoming=data&&data.format==='tally-backup'?data.state:data;
-    if(!incoming||!Array.isArray(incoming.profiles)){toast('This file is not a valid Tally backup');return}
-    pendingRestore=clone(incoming);
+    try{if(data?.format&&data.format!=='tally-backup')throw new Error('This is not a Tally backup file.');if(Number(data?.version)>3)throw new Error('This backup was created by a newer version of Tally.');pendingRestore=clone(validateBackupState(clone(incoming)))}catch(error){toast('Backup not restored: '+(error.message||'invalid file'));return}
     openModal('Review backup restore','<p class="migration-copy">Restoring replaces the data currently open on this device and, when signed in, updates the shared household after confirmation. The current copy is saved as a separate local backup first.</p><div class="migration-compare"><div><strong>Current data</strong><small>'+esc(countText(state))+'</small></div><div><strong>Backup file</strong><small>'+esc(countText(incoming))+'</small></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="button" class="button button-primary" data-restore-confirm>Restore backup</button></div>',false);
   }
-  async function restoreBackup(){if(!pendingRestore)return;createMigrationBackup('Before JSON restore');state=clone(pendingRestore);if(!state.profiles.some(p=>p.id===state.current))state.current=state.profiles[0]?.id||'';pendingRestore=null;document.body.classList.toggle('dark',state.theme==='dark');save();closeModal();render();if(householdId){clearTimeout(syncTimer);syncTimer=null;await syncToCloud()}toast('Backup restored')}
+  async function restoreBackup(){if(!pendingRestore)return;createMigrationBackup('Before JSON restore');state=clone(pendingRestore);if(!state.profiles.some(p=>p.id===state.current))state.current=state.profiles[0]?.id||'';pendingRestore=null;document.body.classList.toggle('dark',state.theme==='dark');save();closeModal();render();if(householdId){clearTimeout(syncTimer);syncTimer=null;await syncToCloud()}toast(navigator.onLine?'Backup restored':'Backup restored on this device · sync will resume online')}
   function txRow(t){
     const c=cat(t.categoryId), w=wallet(t.walletId);
     const label=t.type==='transfer'?(t.name||'Wallet transfer'):(t.name||c&&c.name||'Transaction');
-    const meta=t.type==='transfer'?(w&&w.name||'Wallet')+' → '+(wallet(t.toWalletId)&&wallet(t.toWalletId).name||'Wallet'):(c&&c.name||'Uncategorized')+' · '+(w&&w.name||'Wallet')+' · '+t.date;
+    const meta=t.type==='transfer'?(t.walletName||w&&w.name||'Wallet')+' → '+(t.toWalletName||wallet(t.toWalletId)&&wallet(t.toWalletId).name||'Wallet'):(t.categoryName||c&&c.name||'Uncategorized')+' · '+(t.walletName||w&&w.name||'Wallet')+' · '+t.date;
     const sign=t.type==='income'?'+':t.type==='expense'?'−':'';
     const audit=t.authorName?'<small class="transaction-audit">By '+esc(t.authorName)+' · '+esc(new Date(t.createdAt||t.date).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}))+(t.updatedByName&&t.updatedBy&&t.updatedBy!==t.authorId?' · edited by '+esc(t.updatedByName):'')+'</small>':'';
-    return '<div class="transaction-row"><span class="transaction-icon">'+esc(c&&c.icon||'⇄')+'</span><span class="transaction-copy"><strong>'+esc(label)+'</strong><small>'+esc(meta)+'</small>'+audit+'</span><span class="transaction-amount '+(t.type==='income'?'amount-income':t.type==='transfer'?'amount-transfer':'amount-expense')+'">'+sign+money(t.amount)+'</span></div>';
+    return '<div class="transaction-row"><span class="transaction-icon">'+esc(t.categoryIcon||c&&c.icon||'⇄')+'</span><span class="transaction-copy"><strong>'+esc(label)+'</strong><small>'+esc(meta)+'</small>'+audit+'</span><span class="transaction-amount '+(t.type==='income'?'amount-income':t.type==='transfer'?'amount-transfer':'amount-expense')+'">'+sign+money(t.amount)+'</span></div>';
   }
   function render(){
     const p=profile(), s=sums(), lastDay=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
@@ -276,7 +360,7 @@
     $('#expenseColumnTotal').textContent=money(s.expense);
     $('#incomeCategories').innerHTML=cats('income').filter(c=>!c.parentId).map(categoryTile).join('')||'<p class="grid-empty">Add an income source</p>';
     $('#expenseCategories').innerHTML=cats('expense').filter(c=>!c.parentId).map(categoryTile).join('')||'<p class="grid-empty">Add an expense category</p>';
-    $('#walletList').innerHTML=(p?.wallets||[]).map(w=>'<button class="wallet-card" type="button" data-wallet-id="'+esc(w.id)+'" aria-label="'+esc(w.name)+', '+esc(money(w.balance))+'"><span class="wallet-icon" style="background:'+esc(w.color)+'">'+esc(w.icon)+'</span><span class="wallet-name">'+esc(w.name)+'</span><strong class="wallet-balance">'+money(w.balance)+'</strong></button>').join('')||'<p class="grid-empty">Add an account</p>';
+    $('#walletList').innerHTML=(p?.wallets||[]).filter(w=>!w.archived).map(w=>'<button class="wallet-card" type="button" data-wallet-id="'+esc(w.id)+'" aria-label="'+esc(w.name)+', '+esc(money(w.balance))+'"><span class="wallet-icon" style="background:'+esc(w.color)+'">'+esc(w.icon)+'</span><span class="wallet-name">'+esc(w.name)+'</span><strong class="wallet-balance">'+money(w.balance)+'</strong></button>').join('')||'<p class="grid-empty">Add an account</p>';
     if(view==='activity')renderActivity();
     if(view==='reports'){renderReports();renderBudgets();renderDebts();setReportPanels()}
     if(view==='settings')renderSettings();
@@ -368,13 +452,13 @@
     if(!profile()){openProfileForm();toast('Create a profile first');return false}
     const amount=Number(entry.amount),w=wallet(entry.walletId);if(!(amount>0)||!Number.isFinite(amount)||!w){toast('Enter an amount');return false;}
     const createdAt=new Date().toISOString(),authorName=memberDisplayName||cloudUser?.user_metadata?.full_name||'';
-    const t={id:uid(),date:entry.date||date(),type:entry.type,amount:amount,walletId:w.id,name:String(entry.name||'').trim(),createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};
+    const t={id:uid(),date:entry.date||date(),type:entry.type,amount:amount,walletId:w.id,walletName:w.name,name:String(entry.name||'').trim(),createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};
     if(entry.type==='transfer'){
       const destination=wallet(entry.toWalletId);if(!destination||destination.id===w.id){toast('Choose two different accounts');return false;}
-      t.toWalletId=destination.id;t.name=t.name||'Account transfer';w.balance=Number(w.balance||0)-amount;destination.balance=Number(destination.balance||0)+amount;
+      t.toWalletId=destination.id;t.toWalletName=destination.name;t.name=t.name||'Account transfer';w.balance=Number(w.balance||0)-amount;destination.balance=Number(destination.balance||0)+amount;
     }else if(entry.type==='income'||entry.type==='expense'){
       const category=cat(entry.categoryId);if(!category||category.type!==entry.type){toast('Choose a matching category');return false;}
-      t.categoryId=category.id;w.balance=Number(w.balance||0)+(entry.type==='income'?amount:-amount);
+      t.categoryId=category.id;t.categoryName=category.name;t.categoryIcon=category.icon;t.categoryColor=category.color;w.balance=Number(w.balance||0)+(entry.type==='income'?amount:-amount);
     }else return false;
     const p=profile();p.transactions=p.transactions||[];p.transactions.push(t);save();closeModal();render();toast(entry.type==='transfer'?'Transfer recorded':'Transaction recorded');return true;
   }
@@ -387,14 +471,27 @@
     $('.quick-confirm',form).disabled=!(Number(value)>0);
   }
   function categoryManagerMarkup(){
-    return '<div class="manage-cats"><div class="manage-cats-tools"><p>'+(categoryArrangeMode?'Use arrows to change order':'Category order is managed here.')+'</p><button type="button" class="button button-outline" data-toggle-category-arrange>'+(categoryArrangeMode?'Done':'Reorder')+'</button></div>'+['income','expense'].map(type=>'<h3 style="font:600 10px Manrope;color:#87918d;margin:14px 0 6px">'+(type==='income'?'INCOME':'EXPENSES')+'</h3>'+cats(type).map((c,index)=>'<div class="profile-row"><span class="category-icon">'+esc(c.icon)+'</span><strong>'+esc(c.name)+'</strong>'+(categoryArrangeMode?'<span class="category-order-controls"><button type="button" data-move-category="'+c.id+'" data-direction="-1" aria-label="Move '+esc(c.name)+' up" '+(index===0?'disabled':'')+'>↑</button><span class="category-order-number">'+(index+1)+'</span><button type="button" data-move-category="'+c.id+'" data-direction="1" aria-label="Move '+esc(c.name)+' down" '+(index===cats(type).length-1?'disabled':'')+'>↓</button></span>':'<button class="budget-edit-btn" data-edit-category="'+c.id+'">Edit</button>')+'</div>').join('')+'<button class="button button-outline" data-add-category="'+type+'">＋ Add '+type+' category</button>').join('')+'</div>';
+    return '<div class="manage-cats"><div class="manage-cats-tools"><p>'+(categoryArrangeMode?'Use arrows to change order':'Reordering is available only in this mode.')+'</p><button type="button" class="button button-outline" data-toggle-category-arrange>'+(categoryArrangeMode?'Done':'Reorder')+'</button></div>'+['income','expense'].map(type=>{const active=cats(type),archived=cats(type,true).filter(c=>c.archived);return '<h3 style="font:600 10px Manrope;color:#87918d;margin:14px 0 6px">'+(type==='income'?'INCOME':'EXPENSES')+'</h3>'+active.map((c,index)=>'<div class="profile-row"><span class="category-icon" style="background:'+esc(c.color)+'20;color:'+esc(c.color)+'">'+esc(c.icon)+'</span><strong>'+esc(c.name)+'</strong>'+(categoryArrangeMode?'<span class="category-order-controls"><button type="button" data-move-category="'+c.id+'" data-direction="-1" aria-label="Move '+esc(c.name)+' up" '+(index===0?'disabled':'')+'>↑</button><span class="category-order-number">'+(index+1)+'</span><button type="button" data-move-category="'+c.id+'" data-direction="1" aria-label="Move '+esc(c.name)+' down" '+(index===active.length-1?'disabled':'')+'>↓</button></span>':'<button class="budget-edit-btn" data-edit-category="'+c.id+'">Edit</button><button class="budget-edit-btn" data-archive-category="'+c.id+'">Archive</button>')+'</div>').join('')+'<button class="button button-outline" data-add-category="'+type+'">＋ Add '+type+' category</button>'+(archived.length?'<h3 class="archived-heading">ARCHIVED</h3>'+archived.map(c=>'<div class="profile-row archived-row"><span class="category-icon">'+esc(c.icon)+'</span><strong>'+esc(c.name)+'</strong><button class="budget-edit-btn" data-edit-category="'+c.id+'">Edit</button><button class="budget-edit-btn" data-restore-category="'+c.id+'">Restore</button></div>').join(''):'')}).join('')+'</div>';
   }
   function moveCategory(id,direction){
     const p=profile(),item=cat(id);if(!item)return;
-    const group=p.categories.filter(c=>c.type===item.type),index=group.findIndex(c=>c.id===id),other=group[index+direction];if(!other)return;
+    const group=p.categories.filter(c=>c.type===item.type&&!c.archived),index=group.findIndex(c=>c.id===id),other=group[index+direction];if(!other)return;
     const from=p.categories.findIndex(c=>c.id===id),to=p.categories.findIndex(c=>c.id===other.id);[p.categories[from],p.categories[to]]=[p.categories[to],p.categories[from]];
     save();render();$('#modalBody').innerHTML=categoryManagerMarkup();
   }
+  function archiveCategory(id,restore){
+    const p=profile(),item=cat(id);if(!p||!item)return;
+    const affected=new Set([id]);if(!restore){let changed=true;while(changed){changed=false;(p.categories||[]).forEach(c=>{if(c.parentId&&affected.has(c.parentId)&&!affected.has(c.id)){affected.add(c.id);changed=true}})}}
+    (p.categories||[]).filter(c=>affected.has(c.id)).forEach(c=>{c.archived=!restore});
+    if(!restore)(p.transactions||[]).forEach(t=>{if(affected.has(t.categoryId)){const c=cat(t.categoryId);if(c){t.categoryName=t.categoryName||c.name;t.categoryIcon=t.categoryIcon||c.icon;t.categoryColor=t.categoryColor||c.color}}});
+    save();render();if(!$('#modalBackdrop').hidden)$('#modalBody').innerHTML=categoryManagerMarkup();
+  }
+  function walletManagerMarkup(){
+    const p=profile(),items=p?.wallets||[],active=items.filter(w=>!w.archived),archived=items.filter(w=>w.archived);
+    return '<div class="manage-cats"><div class="manage-cats-tools"><p>'+(categoryArrangeMode?'Use arrows to change account order':'Reordering is available only in this mode.')+'</p><button type="button" class="button button-outline" data-toggle-wallet-arrange>'+(categoryArrangeMode?'Done':'Reorder')+'</button></div><button type="button" class="button button-outline" data-add-wallet>＋ Add account</button>'+active.map((w,index)=>'<div class="profile-row"><span class="category-icon" style="background:'+esc(w.color)+'">'+esc(w.icon)+'</span><strong>'+esc(w.name)+' · '+esc(money(w.balance))+'</strong>'+(categoryArrangeMode?'<span class="category-order-controls"><button type="button" data-move-wallet="'+w.id+'" data-direction="-1" '+(index===0?'disabled':'')+'>↑</button><span class="category-order-number">'+(index+1)+'</span><button type="button" data-move-wallet="'+w.id+'" data-direction="1" '+(index===active.length-1?'disabled':'')+'>↓</button></span>':'<button type="button" class="budget-edit-btn" data-edit-wallet="'+w.id+'">Edit</button><button type="button" class="budget-edit-btn" data-archive-wallet="'+w.id+'">Archive</button>')+'</div>').join('')+(archived.length?'<h3 class="archived-heading">ARCHIVED · HISTORY IS PRESERVED</h3>'+archived.map(w=>'<div class="profile-row archived-row"><span class="category-icon">'+esc(w.icon)+'</span><strong>'+esc(w.name)+' · '+esc(money(w.balance))+'</strong><button type="button" class="budget-edit-btn" data-edit-wallet="'+w.id+'">Edit</button><button type="button" class="budget-edit-btn" data-restore-wallet="'+w.id+'">Restore</button></div>').join(''):'')+'</div>';
+  }
+  function moveWallet(id,direction){const p=profile(),list=(p?.wallets||[]).filter(w=>!w.archived),index=list.findIndex(w=>w.id===id),other=list[index+direction];if(!other)return;const a=p.wallets.findIndex(w=>w.id===id),b=p.wallets.findIndex(w=>w.id===other.id);[p.wallets[a],p.wallets[b]]=[p.wallets[b],p.wallets[a]];save();render();$('#modalBody').innerHTML=walletManagerMarkup()}
+  function archiveWallet(id,restore){const p=profile(),w=wallet(id);if(!p||!w)return;w.archived=!restore;if(!restore)(p.transactions||[]).forEach(t=>{if(t.walletId===id)t.walletName=t.walletName||w.name;if(t.toWalletId===id)t.toWalletName=t.toWalletName||w.name});save();render();if(!$('#modalBackdrop').hidden)$('#modalBody').innerHTML=walletManagerMarkup()}
   function setReportPanels(){
     $$('[data-report-panel]').forEach(p=>{const active=p.dataset.reportPanel===reportSection;p.classList.toggle('active',active);p.hidden=!active});
     $$('.report-tab').forEach(b=>b.classList.toggle('active',b.dataset.reportSection===reportSection));
@@ -419,11 +516,11 @@
     return cats(type).map(c=>'<option value="'+esc(c.id)+'" '+(selected===c.id?'selected':'')+'>'+esc(c.name)+'</option>').join('');
   }
   function optWallets(selected){
-    return (profile()?.wallets||[]).map(w=>'<option value="'+esc(w.id)+'" '+(selected===w.id?'selected':'')+'>'+esc(w.name)+' · '+money(w.balance)+'</option>').join('');
+    return (profile()?.wallets||[]).filter(w=>!w.archived).map(w=>'<option value="'+esc(w.id)+'" '+(selected===w.id?'selected':'')+'>'+esc(w.name)+' · '+money(w.balance)+'</option>').join('');
   }
   function transactionForm(type,categoryId,walletId){
     type=type||'expense';const transfer=type==='transfer';const cid=categoryId||cats(type)[0]&&cats(type)[0].id;
-    const wallets=profile()?.wallets||[],from=walletId||wallets[0]?.id,to=wallets.find(w=>w.id!==from);
+    const wallets=(profile()?.wallets||[]).filter(w=>!w.archived),from=walletId||wallets[0]?.id,to=wallets.find(w=>w.id!==from);
     return '<form id="transactionForm"><div class="type-tabs">'+['expense','income','transfer'].map(t=>'<button type="button" class="type-tab '+(t===type?'active':'')+'" data-modal-type="'+t+'">'+(t==='transfer'?'Transfer':t[0].toUpperCase()+t.slice(1))+'</button>').join('')+'</div><div class="form-grid"><div class="form-field full"><label>Amount</label><input name="amount" type="number" min="1" step="1" placeholder="0" required></div>'+(transfer?'<div class="form-field"><label>From wallet</label><select name="walletId">'+optWallets(from)+'</select></div><div class="form-field"><label>To wallet</label><select name="toWalletId">'+optWallets(to&&to.id)+'</select></div>':'<div class="form-field"><label>'+(type==='income'?'Income source':'Category')+'</label><select name="categoryId">'+optCats(type,cid)+'</select></div><div class="form-field"><label>Wallet</label><select name="walletId">'+optWallets(walletId)+'</select></div>')+'<div class="form-field"><label>Date</label><input name="date" type="date" value="'+date()+'" required></div><div class="form-field"><label>What was it for?</label><input name="name" maxlength="50" placeholder="A little note"></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary" type="submit">Save transaction</button></div></form>';
   }
   function openTransaction(type,cid,wid){if(!profile()){openProfileForm();toast('Create a profile first');return}openModal(type==='transfer'?'Move money':'New transaction',transactionForm(type,cid,wid));}
@@ -463,7 +560,7 @@
   const colors=['#7ca984','#d3a46f','#8670b4','#78a5bb','#d07e74','#91a9ce','#c594b2','#8b9b71'];
   function categoryForm(type,id){
     const old=id&&cat(id);icon=old&&old.icon||iconSet[0];color=old&&old.color||colors[0];
-    return '<form id="categoryForm" data-type="'+type+'" data-id="'+(id||'')+'"><div class="form-field"><label>Name</label><input name="name" required value="'+esc(old&&old.name||'')+'" placeholder="e.g. Family outings"></div><div class="form-field"><label>Subcategory of</label><select name="parentId"><option value="">None · top level</option>'+cats(type).filter(c=>c.id!==id).map(c=>'<option value="'+c.id+'" '+(old&&old.parentId===c.id?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></div><div class="form-field"><label>Icon</label><div class="icon-options">'+iconSet.map(i=>'<button class="icon-option '+(icon===i?'selected':'')+'" type="button" data-icon="'+i+'">'+i+'</button>').join('')+'</div></div><div class="form-field"><label>Color</label><div class="color-options">'+colors.map(c=>'<button class="color-option '+(color===c?'selected':'')+'" type="button" style="background:'+c+'" data-color="'+c+'"></button>').join('')+'</div></div>'+(type==='expense'?'<div class="form-field"><label>Monthly limit · optional</label><input type="number" name="budget" min="0" value="'+(old&&old.budget||'')+'" placeholder="No limit"></div>':'')+'<div class="modal-actions">'+(old?'<button type="button" class="button button-outline" data-delete-category="'+id+'">Delete category</button>':'<button type="button" class="button button-outline" data-cancel>Cancel</button>')+'<button class="button button-primary">'+(old?'Save changes':'Add category')+'</button></div></form>';
+    return '<form id="categoryForm" data-type="'+type+'" data-id="'+(id||'')+'"><div class="form-field"><label>Name</label><input name="name" required value="'+esc(old&&old.name||'')+'" placeholder="e.g. Family outings"></div><div class="form-field"><label>Subcategory of</label><select name="parentId"><option value="">None · top level</option>'+cats(type).filter(c=>c.id!==id).map(c=>'<option value="'+c.id+'" '+(old&&old.parentId===c.id?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></div><div class="form-field"><label>Icon</label><div class="icon-options">'+iconSet.map(i=>'<button class="icon-option '+(icon===i?'selected':'')+'" type="button" data-icon="'+i+'">'+i+'</button>').join('')+'</div></div><div class="form-field"><label>Color</label><div class="color-options">'+colors.map(c=>'<button class="color-option '+(color===c?'selected':'')+'" type="button" style="background:'+c+'" data-color="'+c+'"></button>').join('')+'</div></div>'+(type==='expense'?'<div class="form-field"><label>Monthly limit · optional</label><input type="number" name="budget" min="0" value="'+(old&&old.budget||'')+'" placeholder="No limit"></div>':'')+'<div class="modal-actions">'+(old?'<button type="button" class="button button-outline" data-archive-category="'+id+'">'+(old.archived?'Restore category':'Archive category')+'</button>':'<button type="button" class="button button-outline" data-cancel>Cancel</button>')+'<button class="button button-primary">'+(old?'Save changes':'Add category')+'</button></div></form>';
   }
   function walletForm(id){
     const old=id&&wallet(id);icon=old&&old.icon||'💳';color=old&&old.color||'#d8eee2';
@@ -558,7 +655,9 @@
     const addc=e.target.closest('[data-add-category]');if(addc){if(!ensureProfile())return;openModal('Add a category',categoryForm(addc.dataset.addCategory));return}
     const ct=e.target.closest('.category-card');if(ct){openTransaction(ct.dataset.type,ct.dataset.categoryId);return}
     const arrange=e.target.closest('[data-toggle-category-arrange]');if(arrange){categoryArrangeMode=!categoryArrangeMode;$('#modalBody').innerHTML=categoryManagerMarkup();return}
+    const accountArrange=e.target.closest('[data-toggle-wallet-arrange]');if(accountArrange){categoryArrangeMode=!categoryArrangeMode;$('#modalBody').innerHTML=walletManagerMarkup();return}
     const moveCategoryButton=e.target.closest('[data-move-category]');if(moveCategoryButton){moveCategory(moveCategoryButton.dataset.moveCategory,Number(moveCategoryButton.dataset.direction));return}
+    const moveWalletButton=e.target.closest('[data-move-wallet]');if(moveWalletButton){moveWallet(moveWalletButton.dataset.moveWallet,Number(moveWalletButton.dataset.direction));return}
     const ec=e.target.closest('[data-edit-category]');if(ec){const existing=cat(ec.dataset.editCategory);openModal('Edit category',categoryForm(existing&&existing.type||'expense',ec.dataset.editCategory));return}
     if(e.target.closest('#activityAdd')){openTransaction('expense');return}
     if(e.target.closest('#addWallet')){if(!ensureProfile())return;openModal('Add an account',walletForm());return}
@@ -569,13 +668,13 @@
     if(e.target.closest('#addDebt')){if(!ensureProfile())return;openDebt();return}
     const debt=e.target.closest('[data-debt-action]');if(debt){const d=profile()?.debts?.find(x=>x.id===debt.dataset.debtAction);if(d)openModal('Update balance','<form id="paymentForm" data-id="'+d.id+'"><p style="font-size:11px;color:#78838b">Current balance: '+money(d.amount)+'</p><div class="form-field"><label>Amount paid or received</label><input name="amount" type="number" min="1" max="'+d.amount+'" required></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Update balance</button></div></form>');return}
     if(e.target.closest('#exportCsv')){exportCsv();return}
-    if(e.target.closest('#exportStatistics')){openStatisticsExport();return}
-    if(e.target.closest('#downloadBackup')){downloadJsonBackup();return}
+    if(e.target.closest('#exportStatistics,#exportStatisticsSettings')){openStatisticsExport();return}
+    if(e.target.closest('#downloadBackup')){downloadJsonBackup().catch(error=>{updateAccountUI('Backup could not be downloaded. '+(error.message||''),'error');toast('Backup download failed')});return}
     const cloudChoice=e.target.closest('[data-cloud-choice]');if(cloudChoice){if(cloudChoice.dataset.cloudChoice==='shared'&&pendingCloudReview){createMigrationBackup('Before loading shared household');setCloudData(pendingCloudReview.state.profiles,pendingCloudReview.revision);closeModal();watchCloud().then(()=>updateAccountUI('Loaded shared household. Local backup is available on this device.','ready'));}else closeModal();return}
     const createSource=e.target.closest('[data-create-source]');if(createSource){const chosen=createSource.dataset.createSource==='legacy'&&pendingLegacyData?pendingLegacyData:state;closeModal();createHouseholdWith(chosen);return}
     const acceptButton=e.target.closest('[data-accept-invite]');if(acceptButton){finishAcceptInvite(acceptButton.dataset.acceptInvite);return}
     if(e.target.closest('[data-copy-invite]')){navigator.clipboard?.writeText($('#inviteCodeValue').textContent).then(()=>toast('Invitation code copied')).catch(()=>toast('Select and copy the invitation code'));return}
-    const exportFormat=e.target.closest('[data-export-format]');if(exportFormat){const form=$('#statisticsExportForm');if(form.reportValidity()){const d=new FormData(form);if(d.get('from')>d.get('to')){toast('Choose a valid date range');return}exportStatistics(d.get('from'),d.get('to'),d.get('scope'),exportFormat.dataset.exportFormat)}return}
+    const exportFormat=e.target.closest('[data-export-format]');if(exportFormat){const form=$('#statisticsExportForm');if(form.reportValidity()){const d=new FormData(form),entire=d.get('rangeMode')==='all';if(!entire&&d.get('from')>d.get('to')){toast('Choose a valid date range');return}exportStatistics(d.get('from'),d.get('to'),d.get('scope'),exportFormat.dataset.exportFormat,entire).catch(error=>{updateAccountUI('Export failed. Your saved data remains unchanged. '+(error.message||''),'error');toast('Export failed')})}return}
     if(e.target.closest('[data-restore-confirm]')){restoreBackup();return}
     if(e.target.closest('#addProfile')){openProfileForm();return}
     if(e.target.closest('[data-auth-action="signup"]')){signUp();return}
@@ -584,6 +683,7 @@
     if(e.target.closest('#profileSwitch')){if(!state.profiles.length){openProfileForm();return}openModal('Your profiles','<div class="profile-picker">'+state.profiles.map(p=>'<button class="profile-picker-option" type="button" data-switch-profile="'+p.id+'"><span class="profile-avatar">'+esc(initials(p.name))+'</span><span><strong>'+esc(p.name)+'</strong><small>'+(p.id===state.current?'Current profile':'Personal profile')+'</small></span><span class="profile-picker-check">'+(p.id===state.current?'✓':'')+'</span></button>').join('')+'<div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Close</button><button type="button" class="button button-primary" id="addProfile">＋ Add a profile</button></div></div>');return}
     if(e.target.closest('[data-create-profile]')){openProfileForm();return}
     if(e.target.closest('#manageCategories')){if(!ensureProfile())return;categoryArrangeMode=false;openModal('Manage categories',categoryManagerMarkup(),true);return}
+    if(e.target.closest('#manageAccounts')){if(!ensureProfile())return;categoryArrangeMode=false;openModal('Manage accounts',walletManagerMarkup(),true);return}
     if(e.target.closest('#reviewDemoCleanup')){openDemoCleanupReview();return}
     if(e.target.closest('[data-demo-cleanup-confirm]')){clearReviewedDemoData();return}
     if(e.target.closest('[data-demo-select-all]')){$$('[data-demo-record]').forEach(box=>box.checked=true);return}
@@ -592,7 +692,12 @@
     const ic=e.target.closest('[data-icon]');if(ic){icon=ic.dataset.icon;$$('[data-icon]').forEach(x=>x.classList.toggle('selected',x===ic));return}
     const co=e.target.closest('[data-color]');if(co){color=co.dataset.color;$$('[data-color]').forEach(x=>x.classList.toggle('selected',x===co));return}
     const switchProfile=e.target.closest('[data-switch-profile]');if(switchProfile){state.current=switchProfile.dataset.switchProfile;save();closeModal();render();toast('Profile switched');return}
-    const del=e.target.closest('[data-delete-category]');if(del){const id=del.dataset.deleteCategory;if(confirm('Remove this category? Existing transactions will stay in your history.')){const p=profile();p.categories=p.categories.filter(c=>c.id!==id&&c.parentId!==id);p.transactions.forEach(t=>{if(t.categoryId===id)t.categoryId='' });save();closeModal();render();toast('Category removed')}return}
+    const archive=e.target.closest('[data-archive-category]');if(archive){const item=cat(archive.dataset.archiveCategory),restore=!!item?.archived;if(restore||confirm('Archive this category and its subcategories? Historical transactions and budgets will be preserved.')){archiveCategory(archive.dataset.archiveCategory,restore);toast(restore?'Category restored':'Category archived')}return}
+    const restoreCategory=e.target.closest('[data-restore-category]');if(restoreCategory){archiveCategory(restoreCategory.dataset.restoreCategory,true);return}
+    const archivedWallet=e.target.closest('[data-archive-wallet]');if(archivedWallet){if(confirm('Archive this account? Its balance and transaction history will be preserved.')){archiveWallet(archivedWallet.dataset.archiveWallet,false);toast('Account archived')}return}
+    const restoreWallet=e.target.closest('[data-restore-wallet]');if(restoreWallet){archiveWallet(restoreWallet.dataset.restoreWallet,true);return}
+    const editWallet=e.target.closest('[data-edit-wallet]');if(editWallet){openModal('Edit account',walletForm(editWallet.dataset.editWallet));return}
+    if(e.target.closest('[data-add-wallet]')){openModal('Add an account',walletForm());return}
   });
   document.addEventListener('submit',(e)=>{
     e.preventDefault();const f=e.target,fd=new FormData(f),p=profile();
@@ -605,8 +710,8 @@
     if(f.id==='acceptInviteForm'){acceptInvite(String(fd.get('code')||'').trim());return}
     if(f.id==='createHouseholdForm'){beginCreateHousehold(fd.get('name'));return}
     if(f.id==='statisticsExportForm'){
-      if(fd.get('from')>fd.get('to')){toast('Choose a valid date range');return}
-      exportStatistics(fd.get('from'),fd.get('to'),fd.get('scope'),e.submitter?.value==='csv'?'csv':'csv');return;
+      const entire=fd.get('rangeMode')==='all';if(!entire&&fd.get('from')>fd.get('to')){toast('Choose a valid date range');return}
+      exportStatistics(fd.get('from'),fd.get('to'),fd.get('scope'),'csv',entire).catch(error=>{updateAccountUI('Export failed. Your saved data remains unchanged. '+(error.message||''),'error');toast('Export failed')});return;
     }
     if(f.id==='transactionForm'){
       const type=$('.type-tab.active',f).dataset.modalType;
@@ -617,7 +722,7 @@
     }
     if(f.id==='categoryForm'){
       if(!p){openProfileForm();return}p.categories=p.categories||[];p.transactions=p.transactions||[];
-      const id=f.dataset.id,obj={id:id||uid(),name:fd.get('name').trim(),type:f.dataset.type,parentId:fd.get('parentId')||'',icon:icon,color:color};
+      const id=f.dataset.id,old=id&&cat(id),obj={id:id||uid(),name:fd.get('name').trim(),type:f.dataset.type,parentId:fd.get('parentId')||'',icon:icon,color:color,archived:!!(old&&old.archived)};
       if(Number(fd.get('budget'))>0)obj.budget=Number(fd.get('budget'));const i=p.categories.findIndex(c=>c.id===id);if(i<0)p.categories.push(obj);else p.categories[i]=obj;save();closeModal();render();toast('Category saved');return;
     }
     if(f.id==='walletForm'){
@@ -650,7 +755,7 @@
         const c=p.categories.find(x=>x.name.toLowerCase()===get('category').toLowerCase()&&x.type===type),w=p.wallets.find(x=>x.name.toLowerCase()===get('wallet').toLowerCase())||p.wallets[0],to=p.wallets.find(x=>x.name.toLowerCase()===get('to_wallet').toLowerCase());if(!w)return;
         const fingerprint=[d,type,amount,w.id,to&&to.id||'',c&&c.id||'',get('name').trim().toLowerCase()].join('|');if(fingerprints.has(fingerprint))return;fingerprints.add(fingerprint);
         const createdAt=new Date().toISOString(),authorName=memberDisplayName||cloudUser?.user_metadata?.full_name||'';
-        const t={id:uid(),date:d,type:type,name:get('name'),amount:amount,walletId:w.id,categoryId:c&&c.id||'',createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};if(type==='income')w.balance+=amount;else if(type==='expense')w.balance-=amount;else if(to){t.toWalletId=to.id;w.balance-=amount;to.balance+=amount}p.transactions.push(t);count++;
+        const t={id:uid(),date:d,type:type,name:get('name'),amount:amount,walletId:w.id,walletName:w.name,categoryId:c&&c.id||'',categoryName:c&&c.name||'',categoryIcon:c&&c.icon||'',categoryColor:c&&c.color||'',createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};if(type==='income')w.balance+=amount;else if(type==='expense')w.balance-=amount;else if(to){t.toWalletId=to.id;t.toWalletName=to.name;w.balance-=amount;to.balance+=amount}p.transactions.push(t);count++;
       });save();render();toast(count+' transaction'+(count===1?'':'s')+' imported');
     }).catch(()=>toast('Could not read the CSV'));e.target.value='';
   });
@@ -664,5 +769,13 @@
     else if(e.key==='Delete'){updateQuickAmount('clear');e.preventDefault()}
     else if(e.key==='Enter'&&!$('.quick-confirm').disabled){$('.quick-confirm').click();e.preventDefault()}
   });
-  document.body.classList.toggle('dark',state.theme==='dark');render();updateAccountUI('Connecting to Supabase…');initializeSupabase();
+  window.addEventListener('offline',()=>updateAccountUI('Offline · changes are saved locally and queued for sync.','offline'));
+  window.addEventListener('online',()=>{
+    if(cloudUser&&householdId){updateAccountUI('Internet restored · retrying saved changes.','pending');syncToCloud();saveMemberSettings().catch(error=>updateAccountUI('Member settings remain local until sync succeeds. '+(error.message||''),'error'))}
+    else if(cloudUser){updateAccountUI('Internet restored · reconnecting to the household.','pending');hydrateCloud(cloudUser)}
+    else updateAccountUI('Internet restored.','ready');
+  });
+  if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
+  if('serviceWorker' in navigator)navigator.serviceWorker.register(new URL('./service-worker.js',window.location.href),{scope:new URL('./',window.location.href).pathname}).catch(()=>{});
+  document.body.classList.toggle('dark',state.theme==='dark');render();updateAccountUI(localRecoverySaved?'Sync failed · unreadable local data was preserved in browser recovery storage. Export current data before continuing.':navigator.onLine?'Connecting to Supabase…':'Offline · saved on this device.',localRecoverySaved?'error':navigator.onLine?'pending':'offline');initializeSupabase();
 })();
