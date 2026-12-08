@@ -119,7 +119,7 @@ select { height: 34px; padding: 0 9px; border: 1px solid var(--line); border-rad
 .report-tab.active { background: var(--surface); color: var(--green); box-shadow: 0 1px 3px rgba(20, 36, 25, .08); font-weight: 650; }
 .report-panel { display: none; }
 .report-panel.active { display: block; }
-.report-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-bottom: 10px; }
+.report-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-bottom: 10px; }
 .report-kpi { padding: 11px 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
 .report-kpi small { display: block; color: var(--muted); font-size: 8px; }
 .report-kpi strong { display: block; margin-top: 5px; font-size: 16px; letter-spacing: -.3px; }
@@ -345,6 +345,7 @@ body.dark .report-tab.active { box-shadow: 0 1px 4px rgba(0,0,0,.25); }
   .activity-tools select { flex: 1; }
   .activity-tools .button { flex: 0 1 auto; padding: 7px 8px; font-size: 9px; }
   .reports-grid { grid-template-columns: 1fr; }
+  .report-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chart-panel { min-height: 0; }
   .report-kpis { gap: 6px; }
   .report-kpi { padding: 9px; }
