@@ -426,7 +426,7 @@
     $('#profileName').textContent=p?p.name:'Create profile';$('.profile-avatar').textContent=p?initials(p.name):'＋';$('#emptyProfilePrompt').hidden=!!p;
     $('#monthLabel').textContent=month.toLocaleDateString('en-US',{month:'short'})+' 1 – '+lastDay+', '+month.getFullYear();
     $('#monthInput').value=keyMonth(month);
-    $('#incomeColumnTotal').textContent=money(totalIncomeAvailable());
+    $('#incomeColumnTotal').textContent=money(s.income);
     $('#walletColumnTotal').textContent=money(totalWallets());
     $('#expenseColumnTotal').textContent=money(s.expense);
     $('#incomeCategories').innerHTML=cats('income').filter(c=>!c.parentId).map(categoryTile).join('')||'<p class="grid-empty">Add an income source</p>';
@@ -438,7 +438,7 @@
     if(view==='settings')renderSettings();
   }
   function categoryTile(c){
-    const b=Number(c.budget||0), amount=c.type==='income'?incomeSourceAvailable(c.id):categoryTotal(c.id,c.type), children=(profile()?.categories||[]).filter(x=>x.parentId===c.id).length;
+    const b=Number(c.budget||0), amount=categoryTotal(c.id,c.type), children=(profile()?.categories||[]).filter(x=>x.parentId===c.id).length;
     return '<button class="category-card" type="button" data-category-id="'+esc(c.id)+'" data-type="'+c.type+'" aria-label="'+esc(c.name)+', '+esc(money(amount))+'"><span class="category-icon" style="background:'+esc(c.color)+'20;color:'+esc(c.color)+'">'+esc(c.icon)+'</span><span class="category-name">'+esc(c.name)+(children?'<span class="nested-count">'+children+'</span>':'')+'</span><strong class="category-amount">'+money(amount)+'</strong>'+(b?'<small class="category-budget">of '+money(b)+' limit</small>':'')+'</button>';
   }
   function categoryTotal(id,type){
@@ -463,7 +463,7 @@
   }
   function validMoneyDrop(source,target){
     if(!source||!target)return false;
-    if(source.kind==='income')return target.kind==='wallet'&&incomeSourceAvailable(source.id)>0;
+    if(source.kind==='income')return target.kind==='wallet';
     if(source.kind==='wallet')return target.kind==='expense'||target.kind==='wallet'&&source.id!==target.id;
     return false;
   }
@@ -509,14 +509,14 @@
   function openDropTransaction(source,target){
     let type,categoryId='',walletId='',toWalletId='',incomeSourceId='',transferKind='',left,right;
     if(source.kind==='income'){
-      type='transfer';transferKind='income-allocation';incomeSourceId=source.id;categoryId=source.id;walletId=target.id;left=cat(source.id);right=wallet(target.id);
+      type='income';categoryId=source.id;walletId=target.id;left=cat(source.id);right=wallet(target.id);
     }else if(target.kind==='expense'){
       type='expense';walletId=source.id;categoryId=target.id;left=wallet(source.id);right=cat(target.id);
     }else{
       type='transfer';walletId=source.id;toWalletId=target.id;left=wallet(source.id);right=wallet(target.id);
     }
-    const label=transferKind==='income-allocation'?'Allocate income':type==='expense'?'Record expense':'Transfer money';
-    const detail=(left&&left.name||'')+' → '+(right&&right.name||'')+(transferKind==='income-allocation'?' · '+money(incomeSourceAvailable(incomeSourceId))+' available':'');
+    const label=type==='income'?'Record income':type==='expense'?'Record expense':'Transfer money';
+    const detail=(left&&left.name||'')+' → '+(right&&right.name||'');
     const html='<form class="quick-transaction" id="quickTransactionForm" data-type="'+type+'" data-transfer-kind="'+transferKind+'" data-income-source-id="'+esc(incomeSourceId)+'" data-category-id="'+esc(categoryId)+'" data-wallet-id="'+esc(walletId)+'" data-to-wallet-id="'+esc(toWalletId)+'"><div class="quick-context"><div class="quick-context-icons"><span class="quick-context-icon">'+esc(left&&left.icon||'◉')+'</span><span class="quick-context-arrow">→</span><span class="quick-context-icon">'+esc(right&&right.icon||'◉')+'</span></div><span class="quick-context-copy"><strong>'+label+'</strong><small>'+esc(detail)+'</small></span></div><input type="hidden" name="amount" value=""><div class="quick-amount" aria-live="polite"><span class="quick-amount-currency">'+esc(currencyGlyph())+'</span><strong class="quick-amount-value" id="quickAmountValue">0</strong></div><div class="quick-keypad" role="group" aria-label="Amount keypad">'+['1','2','3','4','5','6','7','8','9'].map(n=>'<button type="button" class="quick-key" data-key-digit="'+n+'">'+n+'</button>').join('')+'<button type="button" class="quick-key utility" data-key-action="backspace" aria-label="Delete last digit">⌫</button><button type="button" class="quick-key" data-key-digit="0">0</button><button type="button" class="quick-key utility" data-key-action="clear">C</button></div><div class="quick-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="submit" class="button button-primary quick-confirm" disabled>Confirm</button></div></form>';
     openModal(label,html,false);
   }
@@ -528,6 +528,7 @@
     if(entry.type==='income'){
       const category=cat(entry.categoryId);if(!category||category.type!=='income'||category.archived){toast('Choose an active income source');return false;}
       t.categoryId=category.id;t.incomeSourceId=category.id;t.incomeSourceEffect='receipt';t.categoryName=category.name;t.categoryIcon=category.icon;t.categoryColor=category.color;t.name=t.name||'Income received';
+      if(w){t.walletId=w.id;t.walletName=w.name;w.balance=Number(w.balance||0)+amount}
     }else if(entry.type==='expense'){
       if(!w){toast('Choose an account');return false;}
       const category=cat(entry.categoryId);if(!category||category.type!=='expense'){toast('Choose a matching category');return false;}
@@ -705,7 +706,7 @@
   function transactionForm(type,categoryId,walletId){
     type=type||'expense';const transfer=type==='transfer';const cid=categoryId||cats(type)[0]&&cats(type)[0].id;
     const wallets=(profile()?.wallets||[]).filter(w=>!w.archived),from=walletId||wallets[0]?.id,to=wallets.find(w=>w.id!==from);
-    return '<form id="transactionForm"><div class="type-tabs">'+['expense','income','transfer'].map(t=>'<button type="button" class="type-tab '+(t===type?'active':'')+'" data-modal-type="'+t+'">'+(t==='transfer'?'Transfer':t[0].toUpperCase()+t.slice(1))+'</button>').join('')+'</div><div class="form-grid"><div class="form-field full"><label>Amount</label><input name="amount" type="number" min="1" step="1" placeholder="0" required></div>'+(transfer?'<div class="form-field"><label>From wallet</label><select name="walletId">'+optWallets(from)+'</select></div><div class="form-field"><label>To wallet</label><select name="toWalletId">'+optWallets(to&&to.id)+'</select></div>':'<div class="form-field '+(type==='income'?'full':'')+'"><label>'+(type==='income'?'Income source':'Category')+'</label><select name="categoryId">'+optCats(type,cid)+'</select>'+(type==='income'?'<small>Recording income adds to this source balance until you move it to an account.</small>':'')+'</div>'+(type==='income'?'':'<div class="form-field"><label>Wallet</label><select name="walletId">'+optWallets(walletId)+'</select></div>'))+'<div class="form-field"><label>Date</label><input name="date" type="date" value="'+date()+'" required></div><div class="form-field"><label>What was it for?</label><input name="name" maxlength="50" placeholder="A little note"></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary" type="submit">Save transaction</button></div></form>';
+    return '<form id="transactionForm"><div class="type-tabs">'+['expense','income','transfer'].map(t=>'<button type="button" class="type-tab '+(t===type?'active':'')+'" data-modal-type="'+t+'">'+(t==='transfer'?'Transfer':t[0].toUpperCase()+t.slice(1))+'</button>').join('')+'</div><div class="form-grid"><div class="form-field full"><label>Amount</label><input name="amount" type="number" min="1" step="1" placeholder="0" required></div>'+(transfer?'<div class="form-field"><label>From wallet</label><select name="walletId">'+optWallets(from)+'</select></div><div class="form-field"><label>To wallet</label><select name="toWalletId">'+optWallets(to&&to.id)+'</select></div>':'<div class="form-field '+(type==='income'?'full':'')+'"><label>'+(type==='income'?'Income source':'Category')+'</label><select name="categoryId">'+optCats(type,cid)+'</select>'+(type==='income'?'<small>Records income from this source in the selected period.</small>':'')+'</div>'+(type==='income'?'':'<div class="form-field"><label>Wallet</label><select name="walletId">'+optWallets(walletId)+'</select></div>'))+'<div class="form-field"><label>Date</label><input name="date" type="date" value="'+date()+'" required></div><div class="form-field"><label>What was it for?</label><input name="name" maxlength="50" placeholder="A little note"></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary" type="submit">Save transaction</button></div></form>';
   }
   function openTransaction(type,cid,wid){if(!profile()){openProfileForm();toast('Create a profile first');return}openModal(type==='transfer'?'Move money':type==='income'?'Record income':'New transaction',transactionForm(type,cid,wid));}
   function renderActivity(){
@@ -730,12 +731,12 @@
     if(!item){$('#detailTitle').textContent='Item unavailable';$('#detailActivityList').innerHTML='<div class="empty-state">This item was removed or is no longer in this profile.</div>';return}
     selection.name=item.name;$('#detailTitle').textContent=item.name;
     $('#detailKindLabel').textContent=selection.kind==='account'?'Account':item.type==='income'?'Income source':'Expense category';
-    $('#detailBalanceLabel').textContent=selection.kind==='account'?'Current balance':item.type==='income'?'Available income':'Total expenses · selected period';
+    $('#detailBalanceLabel').textContent=selection.kind==='account'?'Current balance':item.type==='income'?'Income received · selected period':'Total expenses · selected period';
     const from=$('#detailFrom').value||detailFrom||dateOffset(0,1),to=$('#detailTo').value||detailTo||date();
     if($('#detailFrom').value!==from)$('#detailFrom').value=from;if($('#detailTo').value!==to)$('#detailTo').value=to;
     detailFrom=from;detailTo=to;
     const matching=transactionsForItem(p,selection),activeInRange=matching.filter(t=>!t.archived&&(!from||t.date>=from)&&(!to||t.date<=to));
-    let total=selection.kind==='account'?Number(item.balance||0):item.type==='income'?incomeSourceAvailable(item.id):activeInRange.filter(t=>t.type==='expense').reduce((n,t)=>n+Number(t.amount||0),0);
+    let total=selection.kind==='account'?Number(item.balance||0):item.type==='income'?matching.filter(t=>t.type==='income'&&(!from||t.date>=from)&&(!to||t.date<=to)).reduce((n,t)=>n+Number(t.amount||0),0):activeInRange.filter(t=>t.type==='expense').reduce((n,t)=>n+Number(t.amount||0),0);
     $('#detailBalance').textContent=money(total);
     const query=($('#detailSearch').value||'').trim().toLowerCase(),filter=$('#detailTypeFilter').value;
     const rows=matching.filter(t=>(!from||t.date>=from)&&(!to||t.date<=to)&&(filter==='archived'?!!t.archived:!t.archived&&(filter==='all'||t.type===filter))&&((t.name||'')+' '+(t.note||'')+' '+(t.categoryName||'')+' '+(t.walletName||'')+' '+(t.toWalletName||'')).toLowerCase().includes(query)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||''));
@@ -986,10 +987,10 @@
     file.text().then(text=>{const rows=parseCsv(text),heads=(rows.shift()||[]).map(x=>x.trim().toLowerCase());let count=0;const p=profile();if(!p)return;p.transactions=p.transactions||[];p.categories=p.categories||[];p.wallets=p.wallets||[];
       const fingerprints=new Set(p.transactions.map(t=>[t.date,t.type,t.amount,t.walletId,t.toWalletId||'',t.categoryId||'',(t.name||'').trim().toLowerCase()].join('|')));
       rows.forEach(r=>{const get=k=>r[heads.indexOf(k)]||'',amount=Number(get('amount')),type=get('type').toLowerCase(),flow=get('flow').toLowerCase(),d=get('date'),incomeReceipt=type==='income'&&flow==='income-receipt',incomeAllocation=type==='transfer'&&flow==='income-allocation';if(!(amount>0)||!['income','expense','transfer'].includes(type)||!/^\d{4}-\d{2}-\d{2}$/.test(d))return;
-        const categoryType=incomeReceipt||incomeAllocation?'income':type,c=p.categories.find(x=>x.name.toLowerCase()===get('category').toLowerCase()&&x.type===categoryType),w=incomeReceipt?null:p.wallets.find(x=>x.name.toLowerCase()===get('wallet').toLowerCase())||p.wallets[0],to=p.wallets.find(x=>x.name.toLowerCase()===get('to_wallet').toLowerCase());if((!incomeReceipt&&!w)||((incomeReceipt||incomeAllocation)&&!c)||(incomeAllocation&&!w))return;
+        const categoryType=incomeReceipt||incomeAllocation?'income':type,c=p.categories.find(x=>x.name.toLowerCase()===get('category').toLowerCase()&&x.type===categoryType),w=incomeReceipt?(get('wallet')?p.wallets.find(x=>x.name.toLowerCase()===get('wallet').toLowerCase()):null):p.wallets.find(x=>x.name.toLowerCase()===get('wallet').toLowerCase())||p.wallets[0],to=p.wallets.find(x=>x.name.toLowerCase()===get('to_wallet').toLowerCase());if((!incomeReceipt&&!w)||(incomeReceipt&&get('wallet')&&!w)||((incomeReceipt||incomeAllocation)&&!c)||(incomeAllocation&&!w))return;
         const fingerprint=[d,type,amount,w&&w.id||'',to&&to.id||'',c&&c.id||'',get('name').trim().toLowerCase()].join('|');if(fingerprints.has(fingerprint))return;fingerprints.add(fingerprint);
         const createdAt=new Date().toISOString(),authorName=memberDisplayName||cloudUser?.user_metadata?.full_name||'',t={id:uid(),date:d,type:type,name:get('name'),amount:amount,categoryId:c&&c.id||'',categoryName:c&&c.name||'',categoryIcon:c&&c.icon||'',categoryColor:c&&c.color||'',createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};
-        if(incomeReceipt){t.incomeSourceId=c.id;t.incomeSourceEffect='receipt'}
+        if(incomeReceipt){t.incomeSourceId=c.id;t.incomeSourceEffect='receipt';if(w){t.walletId=w.id;t.walletName=w.name;w.balance+=amount}}
         else if(incomeAllocation){const effects=sourceBalanceEffects(p,c.id,amount);if(!effects)return;t.transferKind='income-allocation';t.incomeSourceId=c.id;t.sourceBalanceEffects=effects;t.walletId=w.id;t.walletName=w.name;w.balance+=amount}
         else{t.walletId=w.id;t.walletName=w.name;if(type==='income')w.balance+=amount;else if(type==='expense')w.balance-=amount;else if(to){t.toWalletId=to.id;t.toWalletName=to.name;w.balance-=amount;to.balance+=amount}}
         p.transactions.push(t);count++;
