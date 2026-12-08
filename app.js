@@ -21,12 +21,15 @@
     state=starter();
   }
   let view='overview', reportSection='overview', month=new Date(today.getFullYear(),today.getMonth(),1), color='#7ca984', icon='✦', toastTimer;
+  let detailSelection=null, detailFrom='', detailTo='', pendingDelete=null;
   let moneyGesture=null, suppressDraggedClick=false, suppressClickTimer=null, categoryArrangeMode=false;
   let supabaseClient=null, cloudUser=null, syncTimer=null, syncing=false, syncAgain=false, cloudChannel=null;
   let householdId=null, householdRevision=0, householdMembers=[], memberDisplayName='', syncBaseProfiles=null, syncPaused=false;
   let pendingMutation=null, pendingCloudReview=null, pendingLegacyData=null, pendingHouseholdName='Household', pendingRestore=null;
   let demoCleanupDone=localStorage.getItem(DEMO_CLEANUP_DONE_KEY)==='done';
   const profile=()=>state.profiles.find(p=>p.id===state.current)||state.profiles[0]||null;
+  const profileById=id=>state.profiles.find(p=>p.id===id)||null;
+  const trashFor=p=>Array.isArray(p?.trash)?p.trash:[];
   const outboxKey=()=>householdId&&cloudUser?OUTBOX_PREFIX+cloudUser.id+'-'+householdId:null;
   function persistOutbox(){const key=outboxKey();if(key&&pendingMutation){try{localStorage.setItem(key,JSON.stringify(pendingMutation));return true}catch(error){return false}}return true}
   function clearOutbox(){const key=outboxKey();if(key)localStorage.removeItem(key);pendingMutation=null}
@@ -261,7 +264,20 @@
   }
   function dataDownload(filename,body,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
   const spreadsheetSafe=(value)=>{if(typeof value==='number')return value;const s=String(value??'');return /^[\s]*[=+\-@]/.test(s)?"'"+s:s};
-  function backupObject(source){return {format:'tally-backup',version:3,exportedAt:new Date().toISOString(),household:source==='shared'&&householdId?{id:householdId,members:householdMembers.map(m=>({displayName:m.displayName,role:m.role}))}:null,state:clone(state)}}
+  function backupStateSnapshot(){
+    const snapshot=clone(state),now=new Date();
+    snapshot.profiles.forEach(p=>{
+      const log=Array.isArray(p.deletionLog)?p.deletionLog:[],keys=new Set(log.map(x=>x.kind+':'+x.id));
+      p.trash=trashFor(p).filter(entry=>{
+        if(new Date(entry.purgeAt).getTime()>now.getTime())return true;
+        (entry.items||[]).forEach(row=>{const key=row.kind+':'+row.item?.id;if(row.item?.id&&!keys.has(key)){log.push({id:row.item.id,kind:row.kind,profileId:p.id,deletedAt:entry.deletedAt,purgedAt:now.toISOString()});keys.add(key)}});
+        return false;
+      });p.deletionLog=log;
+      delete p.restoreClaims;
+    });
+    return snapshot;
+  }
+  function backupObject(source){return {format:'tally-backup',version:4,exportedAt:new Date().toISOString(),household:source==='shared'&&householdId?{id:householdId,members:householdMembers.map(m=>({displayName:m.displayName,role:m.role}))}:null,state:backupStateSnapshot()}}
   async function downloadJsonBackup(){
     try{await refreshLatestForExport()}catch(error){updateAccountUI('Could not refresh cloud data. The local saved copy is available in this backup. '+(error.message||''),'error')}
     dataDownload('tally-backup-'+date()+'.json',JSON.stringify(backupObject('shared'),null,2),'application/json');toast('Complete JSON backup downloaded');
@@ -338,6 +354,8 @@
       addSheet('Expenses',['Date','Description','Profile','Category','Account','Currency','Amount','Author'],selectedTransactions.filter(({t})=>t.type==='expense').map(({p,t})=>[t.date,t.name||'',p.name||'',names(p,t.categoryId)||t.categoryName||'',walletName(p,t.walletId)||t.walletName||'',p.currency||'KZT',Number(t.amount||0),t.authorName||'']));
       addSheet('Budgets',['Profile','Category','Currency','Monthly limit','Archived'],profiles.flatMap(p=>(p.categories||[]).filter(c=>Number(c.budget)>0).map(c=>[p.name||'',c.name||'',p.currency||'KZT',Number(c.budget),!!c.archived])));
       addSheet('Debts',['Profile','Name','Direction','Remaining amount','Note'],profiles.flatMap(p=>(p.debts||[]).map(d=>[p.name||'',d.name||'',d.direction||'',Number(d.amount||0),d.note||''])));
+      const recoverableTrash=profiles.flatMap(p=>trashFor(p).filter(entry=>new Date(entry.purgeAt).getTime()>Date.now()&&(scope==='household'||scope==='local'||entry.deletedById===scope)).map(entry=>({p,entry})));
+      addSheet('Deleted items',['Type','Profile','Deleted item','Related records','Affected transactions','Deleted at','Deleted by','Recoverable until','Deleted record contents'],recoverableTrash.map(({p,entry})=>[entry.kind||'',p.name||'',spreadsheetSafe(entry.label||''),(entry.items||[]).map(x=>(x.kind||'')+': '+(x.item?.name||x.item?.categoryName||x.item?.date||'Transaction')).join('; '),Number(entry.affectedTransactions||0),entry.deletedAt||'',entry.deletedByName||'',entry.purgeAt||'',JSON.stringify(entry.items||[])]));
       const months=new Map();selectedTransactions.forEach(({p,t})=>{if(!t.date)return;const key=(p.id||p.name)+'|'+p.currency+'|'+t.date.slice(0,7),row=months.get(key)||{profile:p.name||'',currency:p.currency||'KZT',month:t.date.slice(0,7),income:0,expenses:0,transfers:0,count:0};if(t.type==='income')row.income+=Number(t.amount||0);if(t.type==='expense')row.expenses+=Number(t.amount||0);if(t.type==='transfer')row.transfers+=Number(t.amount||0);row.count++;months.set(key,row)});
       addSheet('Monthly Statistics',['Profile','Currency','Month','Income','Expenses','Net','Transfers','Transactions'],Array.from(months.values()).sort((a,b)=>a.month.localeCompare(b.month)).map(m=>[m.profile,m.currency,m.month,m.income,m.expenses,m.income-m.expenses,m.transfers,m.count]));
       const buffer=await workbook.xlsx.writeBuffer();dataDownload('tally-statistics-'+(entire?'all-history':from+'-to-'+to)+'.xlsx',buffer,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -347,12 +365,12 @@
   function validateBackupState(incoming){
     if(!incoming||typeof incoming!=='object'||Array.isArray(incoming)||!Array.isArray(incoming.profiles))throw new Error('The backup does not contain a profiles list.');
     if(incoming.theme!==undefined&&!['light','dark'].includes(incoming.theme))throw new Error('The backup theme is invalid.');
-    const profileIds=new Set(),globalTransactionIds=new Set();
+    const profileIds=new Set(),globalTransactionIds=new Set(),globalDeletedIds=new Set();
     incoming.profiles.forEach((p,i)=>{
       if(!p||typeof p!=='object'||typeof p.id!=='string'||!p.id||typeof p.name!=='string'||!p.name.trim())throw new Error('Profile '+(i+1)+' is missing its id or name.');
       if(profileIds.has(p.id))throw new Error('Profile ids must be unique.');profileIds.add(p.id);
-      for(const key of ['wallets','categories','transactions','debts'])if(p[key]!==undefined&&!Array.isArray(p[key]))throw new Error('Profile '+p.name+' has an invalid '+key+' list.');
-      p.wallets=p.wallets||[];p.categories=p.categories||[];p.transactions=p.transactions||[];p.debts=p.debts||[];
+      for(const key of ['wallets','categories','transactions','debts','trash','deletionLog'])if(p[key]!==undefined&&!Array.isArray(p[key]))throw new Error('Profile '+p.name+' has an invalid '+key+' list.');
+      p.wallets=p.wallets||[];p.categories=p.categories||[];p.transactions=p.transactions||[];p.debts=p.debts||[];p.trash=p.trash||[];p.deletionLog=p.deletionLog||[];
       const checkUnique=(items,label)=>{const ids=new Set();items.forEach(item=>{if(!item||typeof item.id!=='string'||!item.id||ids.has(item.id))throw new Error(label+' ids must be present and unique.');ids.add(item.id)})};
       checkUnique(p.wallets,'Account');checkUnique(p.categories,'Category');checkUnique(p.debts,'Debt');
       p.wallets.forEach(w=>{if(typeof w.name!=='string'||!w.name.trim()||!Number.isFinite(Number(w.balance)))throw new Error('An account name or balance is invalid.');w.balance=Number(w.balance)});
@@ -365,6 +383,24 @@
         if(t.incomeSourceEffect!==undefined&&(t.type!=='income'||t.incomeSourceEffect!=='receipt'||typeof t.incomeSourceId!=='string'||!t.incomeSourceId))throw new Error('An income receipt marker is invalid.');
         if(t.transferKind!==undefined){if(t.type!=='transfer'||t.transferKind!=='income-allocation'||typeof t.incomeSourceId!=='string'||!t.incomeSourceId||!Array.isArray(t.sourceBalanceEffects))throw new Error('An income allocation marker is invalid.');let allocated=0;t.sourceBalanceEffects.forEach(effect=>{if(!effect||typeof effect.categoryId!=='string'||!effect.categoryId||!Number.isFinite(Number(effect.amount))||Number(effect.amount)<=0)throw new Error('An income allocation balance effect is invalid.');allocated+=Number(effect.amount)});if(Math.abs(allocated-t.amount)>1e-8)throw new Error('An income allocation must account for its full amount.');}
       });
+      checkUnique(p.trash,'Trash entry');
+      const activeIds=new Set([...p.wallets,...p.categories,...p.transactions].map(x=>x.id));
+      p.trash.forEach(entry=>{
+        if(!entry||!['category','account','transaction'].includes(entry.kind)||!Array.isArray(entry.items)||!entry.items.length||!Number.isFinite(new Date(entry.deletedAt).getTime())||!Number.isFinite(new Date(entry.purgeAt).getTime()))throw new Error('A Trash record is incomplete or invalid.');
+        if(new Date(entry.purgeAt).getTime()<=Date.now())throw new Error('This backup contains a Trash record past its 30-day recovery period.');
+        entry.items.forEach(row=>{
+          if(!row||!['category','account','transaction'].includes(row.kind)||!row.item||typeof row.item.id!=='string'||!row.item.id||activeIds.has(row.item.id)||globalDeletedIds.has(row.kind+':'+row.item.id))throw new Error('A deleted record id is missing, duplicated, or still active.');
+          globalDeletedIds.add(row.kind+':'+row.item.id);
+          if(row.kind==='category'&&(typeof row.item.name!=='string'||!['income','expense'].includes(row.item.type)))throw new Error('A deleted category is invalid.');
+          if(row.kind==='account'&&(typeof row.item.name!=='string'||!Number.isFinite(Number(row.item.balance))))throw new Error('A deleted account is invalid.');
+          if(row.kind==='transaction'){
+            const t=row.item,validDate=typeof t.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(t.date)&&!Number.isNaN(new Date(t.date+'T00:00:00Z').valueOf());
+            if(globalTransactionIds.has(t.id)||!['income','expense','transfer'].includes(t.type)||!Number.isFinite(Number(t.amount))||Number(t.amount)<=0||!validDate)throw new Error('A deleted transaction is invalid.');
+            globalTransactionIds.add(t.id);
+          }
+        });
+      });
+      p.deletionLog.forEach(log=>{if(!log||typeof log.id!=='string'||!log.id||!['category','account','transaction'].includes(log.kind)||!Number.isFinite(new Date(log.purgedAt).getTime()))throw new Error('A deletion log entry is invalid.');if(activeIds.has(log.id)||globalDeletedIds.has(log.kind+':'+log.id))throw new Error('A permanently deleted record is still active or recoverable.');globalDeletedIds.add(log.kind+':'+log.id)});
       p.debts.forEach(d=>{if(typeof d.name!=='string'||!d.name.trim()||!['owed_to_me','owed_by_me'].includes(d.direction)||!Number.isFinite(Number(d.amount))||Number(d.amount)<0)throw new Error('A debt name, direction, or amount is invalid.');d.amount=Number(d.amount)});
       if(p.currency!==undefined){try{new Intl.NumberFormat('en-US',{style:'currency',currency:p.currency})}catch(_){throw new Error('A profile currency code is invalid.')}}
     });
@@ -373,7 +409,7 @@
   }
   function reviewRestore(data){
     const incoming=data&&data.format==='tally-backup'?data.state:data;
-    try{if(data?.format&&data.format!=='tally-backup')throw new Error('This is not a Tally backup file.');if(Number(data?.version)>3)throw new Error('This backup was created by a newer version of Tally.');pendingRestore=clone(validateBackupState(clone(incoming)))}catch(error){toast('Backup not restored: '+(error.message||'invalid file'));return}
+    try{if(data?.format&&data.format!=='tally-backup')throw new Error('This is not a Tally backup file.');if(Number(data?.version)>4)throw new Error('This backup was created by a newer version of Tally.');pendingRestore=clone(validateBackupState(clone(incoming)))}catch(error){toast('Backup not restored: '+(error.message||'invalid file'));return}
     openModal('Review backup restore','<p class="migration-copy">Restoring replaces the data currently open on this device and, when signed in, updates the shared household after confirmation. The current copy is saved as a separate local backup first.</p><div class="migration-compare"><div><strong>Current data</strong><small>'+esc(countText(state))+'</small></div><div><strong>Backup file</strong><small>'+esc(countText(incoming))+'</small></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="button" class="button button-primary" data-restore-confirm>Restore backup</button></div>',false);
   }
   async function restoreBackup(){if(!pendingRestore)return;createMigrationBackup('Before JSON restore');state=clone(pendingRestore);if(!state.profiles.some(p=>p.id===state.current))state.current=state.profiles[0]?.id||'';pendingRestore=null;document.body.classList.toggle('dark',state.theme==='dark');save();closeModal();render();if(householdId){clearTimeout(syncTimer);syncTimer=null;await syncToCloud()}toast(navigator.onLine?'Backup restored':'Backup restored on this device · sync will resume online')}
@@ -383,7 +419,7 @@
     const meta=allocation?(t.categoryName||c&&c.name||'Income source')+' → '+(t.walletName||w&&w.name||'Account')+' · '+t.date:t.type==='transfer'?(t.walletName||w&&w.name||'Wallet')+' → '+(t.toWalletName||wallet(t.toWalletId)&&wallet(t.toWalletId).name||'Wallet')+' · '+t.date:t.type==='income'&&!t.walletId?(t.categoryName||c&&c.name||'Income source')+' · '+t.date:(t.categoryName||c&&c.name||'Uncategorized')+' · '+(t.walletName||w&&w.name||'Wallet')+' · '+t.date;
     const sign=t.type==='income'?'+':t.type==='expense'?'−':'';
     const audit=t.authorName?'<small class="transaction-audit">By '+esc(t.authorName)+' · '+esc(new Date(t.createdAt||t.date).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}))+(t.updatedByName&&t.updatedBy&&t.updatedBy!==t.authorId?' · edited by '+esc(t.updatedByName):'')+'</small>':'';
-    return '<div class="transaction-row"><span class="transaction-icon">'+esc(t.categoryIcon||c&&c.icon||'⇄')+'</span><span class="transaction-copy"><strong>'+esc(label)+'</strong><small>'+esc(meta)+'</small>'+audit+'</span><span class="transaction-amount '+(t.type==='income'?'amount-income':t.type==='transfer'?'amount-transfer':'amount-expense')+'">'+sign+money(t.amount)+'</span></div>';
+    return '<div class="transaction-row '+(t.archived?'transaction-archived':'')+'" data-transaction-row="'+esc(t.id)+'"><span class="transaction-icon">'+esc(t.categoryIcon||c&&c.icon||'⇄')+'</span><span class="transaction-copy"><strong>'+esc(label)+(t.archived?'<span class="archived-tag">Archived</span>':'')+'</strong><small>'+esc(meta)+'</small>'+audit+'</span><span class="transaction-amount '+(t.type==='income'?'amount-income':t.type==='transfer'?'amount-transfer':'amount-expense')+'">'+sign+money(t.amount)+'</span><span class="transaction-controls">'+(t.archived?'<button class="transaction-restore" type="button" data-restore-transaction="'+esc(t.id)+'" aria-label="Restore transaction">↶</button>':'<button class="transaction-trash" type="button" data-delete-transaction="'+esc(t.id)+'" aria-label="Delete transaction" title="Delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></svg></button>')+'</span></div>';
   }
   function render(){
     const p=profile(), s=sums(), lastDay=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
@@ -396,6 +432,7 @@
     $('#incomeCategories').innerHTML=cats('income').filter(c=>!c.parentId).map(categoryTile).join('')||'<p class="grid-empty">Add an income source</p>';
     $('#expenseCategories').innerHTML=cats('expense').filter(c=>!c.parentId).map(categoryTile).join('')||'<p class="grid-empty">Add an expense category</p>';
     $('#walletList').innerHTML=(p?.wallets||[]).filter(w=>!w.archived).map(w=>'<button class="wallet-card" type="button" data-wallet-id="'+esc(w.id)+'" aria-label="'+esc(w.name)+', '+esc(money(w.balance))+'"><span class="wallet-icon" style="background:'+esc(w.color)+'">'+esc(w.icon)+'</span><span class="wallet-name">'+esc(w.name)+'</span><strong class="wallet-balance">'+money(w.balance)+'</strong></button>').join('')||'<p class="grid-empty">Add an account</p>';
+    if(view==='item-details')renderItemDetails();
     if(view==='activity')renderActivity();
     if(view==='reports'){renderReports();renderBudgets();renderDebts();setReportPanels()}
     if(view==='settings')renderSettings();
@@ -537,15 +574,107 @@
   }
   function moveWallet(id,direction){const p=profile(),list=(p?.wallets||[]).filter(w=>!w.archived),index=list.findIndex(w=>w.id===id),other=list[index+direction];if(!other)return;const a=p.wallets.findIndex(w=>w.id===id),b=p.wallets.findIndex(w=>w.id===other.id);[p.wallets[a],p.wallets[b]]=[p.wallets[b],p.wallets[a]];save();render();$('#modalBody').innerHTML=walletManagerMarkup()}
   function archiveWallet(id,restore){const p=profile(),w=wallet(id);if(!p||!w)return;w.archived=!restore;if(!restore)(p.transactions||[]).forEach(t=>{if(t.walletId===id)t.walletName=t.walletName||w.name;if(t.toWalletId===id)t.toWalletName=t.toWalletName||w.name});save();render();if(!$('#modalBackdrop').hidden)$('#modalBody').innerHTML=walletManagerMarkup()}
+  function changeTransactionWalletBalances(p,t,direction){
+    const amount=Number(t.amount||0),from=p.wallets?.find(w=>w.id===t.walletId),to=p.wallets?.find(w=>w.id===t.toWalletId);
+    if(t.type==='transfer'&&t.transferKind==='income-allocation'){if(from)from.balance=Number(from.balance||0)+direction*amount;return}
+    if(t.type==='transfer'){if(from)from.balance=Number(from.balance||0)-direction*amount;if(to)to.balance=Number(to.balance||0)+direction*amount;return}
+    if(t.type==='income'&&t.walletId){if(from)from.balance=Number(from.balance||0)+direction*amount;return}
+    if(t.type==='expense'&&from)from.balance=Number(from.balance||0)-direction*amount;
+  }
+  function deletionPlan(kind,id){
+    const p=profile();if(!p)return null;
+    if(kind==='transaction'){
+      const item=p.transactions?.find(t=>t.id===id);return item?{p,item,entities:[{kind:'transaction',item,index:p.transactions.indexOf(item)}],transactions:[item]}:null;
+    }
+    if(kind==='category'){
+      const item=p.categories?.find(c=>c.id===id);if(!item)return null;
+      const ids=descendantCategoryIds(p,id),entities=p.categories.filter(c=>ids.has(c.id)).map(c=>({kind:'category',item:c,index:p.categories.indexOf(c)}));
+      const transactions=(p.transactions||[]).filter(t=>ids.has(t.categoryId)||ids.has(t.incomeSourceId)||(t.sourceBalanceEffects||[]).some(effect=>ids.has(effect.categoryId)));
+      return {p,item,entities,transactions};
+    }
+    if(kind==='account'){
+      const item=p.wallets?.find(w=>w.id===id);if(!item)return null;
+      const transactions=(p.transactions||[]).filter(t=>t.walletId===id||t.toWalletId===id);
+      return {p,item,entities:[{kind:'account',item,index:p.wallets.indexOf(item)}],transactions};
+    }
+    return null;
+  }
+  function openDeleteConfirmation(kind,id){
+    const plan=deletionPlan(kind,id);if(!plan)return;
+    pendingDelete={kind,id,plan,view};
+    const itemName=plan.item.name||plan.item.categoryName||'Transaction',txCount=plan.transactions.length,extraCount=kind==='category'?plan.entities.length-1:0;
+    const label=kind==='account'?'account':kind==='category'?'category':'transaction';
+    const consequence=kind==='transaction'?'Its balance effect will be reversed while it is in Trash.':kind==='account'?'The account and its balance will leave the Dashboard; linked transactions will move to Trash and their effects on other accounts and income sources will be reversed.': 'This category and its subcategories will leave active lists; linked transactions will move to Trash and their account and income-source effects will be reversed.';
+    const archiveConsequence=kind==='transaction'?'Archiving hides this row from the default History view; its balance and report effects stay unchanged.':'Archiving hides this item from the Dashboard and new transaction pickers; its balance and transaction history stay unchanged.';
+    const recoverable='Deleted records stay recoverable for 30 days. Restoring the group restores its records and reverses the balance adjustments.';
+    const txLabel=txCount+' associated transaction'+(txCount===1?'':'s');
+    const extra=extraCount?'<p class="delete-consequence">Also includes '+extraCount+' subcategor'+(extraCount===1?'y':'ies')+'.</p>':'';
+    openModal('Delete '+label+'?', '<p class="delete-target-name">'+esc(itemName)+'</p><p class="delete-consequence"><strong>If deleted:</strong> '+esc(txLabel)+'. '+esc(consequence)+'</p><p class="delete-consequence"><strong>If archived:</strong> '+esc(archiveConsequence)+'</p>'+extra+'<p class="delete-retention">'+esc(recoverable)+'</p><div class="delete-actions"><button class="button button-danger" type="button" data-delete-choice="delete">Delete</button><button class="button button-outline" type="button" data-delete-choice="archive">Archive</button><button class="button button-outline" type="button" data-delete-choice="cancel">Cancel</button></div>',false);
+  }
+  function insertAt(list,index,item){if(list.some(existing=>existing.id===item.id))return;list.splice(Math.max(0,Math.min(Number(index)||0,list.length)),0,item)}
+  function applyDeleteChoice(choice){
+    const pending=pendingDelete;if(!pending)return;
+    const {kind,id,plan}=pending,p=profileById(plan.p.id);pendingDelete=null;
+    if(!p){closeModal();return}
+    if(choice==='cancel'){closeModal();return}
+    if(choice==='archive'){
+      if(kind==='category')archiveCategory(id,false);
+      else if(kind==='account')archiveWallet(id,false);
+      else{const tx=p.transactions.find(t=>t.id===id);if(tx){tx.archived=true;save();render()}}
+      closeModal();toast('Archived · history and balances are preserved');return;
+    }
+    const currentPlan=deletionPlan(kind,id);if(!currentPlan){closeModal();toast('This item has already changed');return}
+    const txItems=currentPlan.transactions.map(t=>({kind:'transaction',item:clone(t),index:p.transactions.indexOf(t)}));
+    currentPlan.transactions.forEach(t=>changeTransactionWalletBalances(p,t,-1));
+    let entityItems=currentPlan.entities.map(entity=>({kind:entity.kind,item:clone(entity.item),index:entity.index}));
+    if(kind==='account')entityItems=entityItems.map(entity=>({...entity,item:clone(p.wallets.find(w=>w.id===entity.item.id)||entity.item)}));
+    if(kind==='transaction')entityItems=txItems.splice(0,1);
+    const removedIds=new Set(currentPlan.transactions.map(t=>t.id));p.transactions=(p.transactions||[]).filter(t=>!removedIds.has(t.id));
+    const categoryIds=new Set(currentPlan.entities.filter(x=>x.kind==='category').map(x=>x.item.id));if(categoryIds.size)p.categories=(p.categories||[]).filter(c=>!categoryIds.has(c.id));
+    if(kind==='account')p.wallets=(p.wallets||[]).filter(w=>w.id!==id);
+    const now=new Date(),purgeAt=new Date(now.getTime()+30*24*60*60*1000),deletedByName=memberDisplayName||cloudUser?.user_metadata?.full_name||'This device';
+    p.trash=Array.isArray(p.trash)?p.trash:[];
+    p.trash.push({id:uid(),kind,profileId:p.id,label:currentPlan.item.name||currentPlan.item.categoryName||'Transaction',items:[...entityItems,...txItems],affectedTransactions:currentPlan.transactions.length,deletedAt:now.toISOString(),purgeAt:purgeAt.toISOString(),deletedById:cloudUser?.id||null,deletedByName});
+    save();closeModal();
+    if(kind!=='transaction'&&detailSelection?.kind===kind&&detailSelection?.id===id){detailSelection=null;setView('overview')}else render();
+    renderSettings();toast('Moved to Trash · recoverable for 30 days');
+  }
+  function canRestoreTrash(p,entry){
+    if(new Date(entry.purgeAt).getTime()<=Date.now())return false;
+    const rows=entry.items||[],restoredAccounts=new Set(rows.filter(x=>x.kind==='account').map(x=>x.item?.id));
+    const active={category:new Set((p.categories||[]).map(x=>x.id)),account:new Set((p.wallets||[]).map(x=>x.id)),transaction:new Set((p.transactions||[]).map(x=>x.id))};
+    if(rows.some(row=>active[row.kind]?.has(row.item?.id)))return false;
+    for(const row of rows.filter(x=>x.kind==='transaction'))for(const id of [row.item?.walletId,row.item?.toWalletId].filter(Boolean))if(!restoredAccounts.has(id)&&!(p.wallets||[]).some(w=>w.id===id))return false;
+    return true;
+  }
+  function restoreTrashEntry(profileId,entryId){
+    const p=profileById(profileId),entry=trashFor(p).find(x=>x.id===entryId);if(!p||!entry)return;
+    if(!canRestoreTrash(p,entry)){toast(new Date(entry.purgeAt).getTime()<=Date.now()?'The 30-day recovery period has ended.':'Restore the related account first.');return}
+    const kinds={category:'categories',account:'wallets',transaction:'transactions'};
+    const restored=(entry.items||[]).slice().sort((a,b)=>({category:0,account:1,transaction:2}[a.kind]-{category:0,account:1,transaction:2}[b.kind])||a.index-b.index);
+    for(const row of restored){const listName=kinds[row.kind];if(!listName)continue;p[listName]=Array.isArray(p[listName])?p[listName]:[];insertAt(p[listName],row.index,clone(row.item));if(row.kind==='transaction')changeTransactionWalletBalances(p,row.item,1)}
+    p.restoreClaims=Array.isArray(p.restoreClaims)?p.restoreClaims:[];if(!p.restoreClaims.some(x=>x&&x.id===entryId))p.restoreClaims.push({id:entryId});
+    p.trash=p.trash.filter(x=>x.id!==entryId);save();render();renderSettings();toast('Restored '+(entry.label||'item')+' and '+Number(entry.affectedTransactions||0)+' related transaction(s)');
+  }
+  function renderTrashSettings(){
+    const entries=state.profiles.flatMap(p=>trashFor(p).map(item=>({profile:p,item}))).sort((a,b)=>(b.item.deletedAt||'').localeCompare(a.item.deletedAt||''));
+    $('#trashCount').textContent=entries.length+' item'+(entries.length===1?'':'s');
+    $('#trashList').innerHTML=entries.map(({profile:p,item})=>{
+      const expired=new Date(item.purgeAt).getTime()<=Date.now(),days=Math.max(0,Math.ceil((new Date(item.purgeAt).getTime()-Date.now())/86400000)),type=item.kind==='account'?'Account':item.kind==='category'?'Category':'Transaction';
+      return '<div class="trash-row"><span class="trash-icon" aria-hidden="true">⌫</span><span class="trash-copy"><strong>'+esc(item.label||item.items?.find(x=>x.kind===item.kind)?.item?.name||type)+'</strong><small>'+type+' · '+esc(p.name)+' · '+Number(item.affectedTransactions||0)+' related transaction(s)</small><small>Deleted by '+esc(item.deletedByName||'Household member')+' · '+esc(new Date(item.deletedAt).toLocaleString())+'</small><small class="trash-deadline '+(expired?'expired':'')+'">'+(expired?'Recovery period ended · waiting for secure cleanup':days+' day'+(days===1?'':'s')+' left · until '+esc(new Date(item.purgeAt).toLocaleDateString()))+'</small></span><button class="button button-outline trash-restore" type="button" data-restore-trash-profile="'+esc(p.id)+'" data-restore-trash-id="'+esc(item.id)+'" '+(!canRestoreTrash(p,item)?'disabled':'')+'>Restore</button></div>';
+    }).join('')||'<p class="empty-state">Nothing in Trash.</p>';
+  }
   function setReportPanels(){
     $$('[data-report-panel]').forEach(p=>{const active=p.dataset.reportPanel===reportSection;p.classList.toggle('active',active);p.hidden=!active});
     $$('.report-tab').forEach(b=>b.classList.toggle('active',b.dataset.reportSection===reportSection));
   }
   function setView(next){
     if(next==='budgets'||next==='debts'){reportSection=next;next='reports'}
-    view=next;$$('.view').forEach(v=>v.classList.toggle('active',v.id===next+'View'));
-    $$('.nav-item').forEach(b=>{const active=b.dataset.view===next;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
-    document.title='Tally — '+({overview:'Dashboard',activity:'History',reports:'Report',settings:'Settings'})[next];
+    view=next;const viewId=next==='item-details'?'itemDetailsView':next+'View';$$('.view').forEach(v=>v.classList.toggle('active',v.id===viewId));
+    document.body.classList.toggle('item-details-open',next==='item-details');
+    const navView=next==='item-details'?'overview':next;
+    $$('.nav-item').forEach(b=>{const active=b.dataset.view===navView;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+    document.title='Tally — '+(next==='item-details'?(detailSelection&&detailSelection.name||'Details'):({overview:'Dashboard',activity:'History',reports:'Report',settings:'Settings'})[next]);
     render();window.scrollTo(0,0);
   }
   function setReportSection(next){
@@ -554,9 +683,12 @@
   }
   function openModal(title,html,wide){
     $('#modalTitle').textContent=title;$('#modal').classList.toggle('wide',!!wide);$('#modal').classList.toggle('quick-modal',html.includes('quick-transaction'));$('#modalBody').innerHTML=html;$('#modalBackdrop').hidden=false;document.body.style.overflow='hidden';
+    const deleteButton=$('#modalTrash'),categoryForm=$('#categoryForm',$('#modalBody')),walletForm=$('#walletForm',$('#modalBody'));
+    const editable=categoryForm&&categoryForm.dataset.id?{kind:'category',id:categoryForm.dataset.id}:walletForm&&walletForm.dataset.id?{kind:'account',id:walletForm.dataset.id}:null;
+    deleteButton.hidden=!editable;if(editable){deleteButton.dataset.deleteKind=editable.kind;deleteButton.dataset.deleteId=editable.id}
     const first=$('input:not([type=hidden]),select', $('#modalBody'));if(first)first.focus();
   }
-  function closeModal(){ $('#modalBackdrop').hidden=true;document.body.style.overflow='';categoryArrangeMode=false; }
+  function closeModal(){ $('#modalBackdrop').hidden=true;document.body.style.overflow='';categoryArrangeMode=false;$('#modalTrash').hidden=true; }
   function optCats(type,selected){
     return cats(type).map(c=>'<option value="'+esc(c.id)+'" '+(selected===c.id?'selected':'')+'>'+esc(c.name)+'</option>').join('');
   }
@@ -571,8 +703,47 @@
   function openTransaction(type,cid,wid){if(!profile()){openProfileForm();toast('Create a profile first');return}openModal(type==='transfer'?'Move money':type==='income'?'Record income':'New transaction',transactionForm(type,cid,wid));}
   function renderActivity(){
     const q=($('#activitySearch').value||'').toLowerCase(),filter=$('#typeFilter').value;
-    const list=(profile()?.transactions||[]).slice().filter(t=>(filter==='all'||filter==='transfer'&&t.type==='transfer'||filter!=='transfer'&&t.type===filter)&&((t.name||'')+' '+(cat(t.categoryId)&&cat(t.categoryId).name||'')+' '+(t.note||'')).toLowerCase().includes(q)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||''));
+    const list=(profile()?.transactions||[]).slice().filter(t=>(filter==='archived'?!!t.archived:!t.archived&&(filter==='all'||t.type===filter))&&((t.name||'')+' '+(cat(t.categoryId)&&cat(t.categoryId).name||t.categoryName||'')+' '+(t.note||'')).toLowerCase().includes(q)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||''));
     $('#activityList').innerHTML=list.map(txRow).join('')||'<div class="empty-state">No transactions found. Try another search.</div>';
+  }
+  function descendantCategoryIds(p,id){
+    const ids=new Set([id]);let changed=true;
+    while(changed){changed=false;(p?.categories||[]).forEach(c=>{if(c.parentId&&ids.has(c.parentId)&&!ids.has(c.id)){ids.add(c.id);changed=true}})}
+    return ids;
+  }
+  function transactionsForItem(p,selection){
+    if(!p||!selection)return [];
+    if(selection.kind==='account')return (p.transactions||[]).filter(t=>t.walletId===selection.id||t.toWalletId===selection.id);
+    const ids=descendantCategoryIds(p,selection.id);
+    return (p.transactions||[]).filter(t=>ids.has(t.categoryId)||ids.has(t.incomeSourceId)||(t.sourceBalanceEffects||[]).some(effect=>ids.has(effect.categoryId)));
+  }
+  function renderItemDetails(){
+    const p=profile(),selection=detailSelection;if(!p||!selection)return;
+    const item=selection.kind==='account'?p.wallets?.find(w=>w.id===selection.id):p.categories?.find(c=>c.id===selection.id);
+    if(!item){$('#detailTitle').textContent='Item unavailable';$('#detailActivityList').innerHTML='<div class="empty-state">This item was removed or is no longer in this profile.</div>';return}
+    selection.name=item.name;$('#detailTitle').textContent=item.name;
+    $('#detailKindLabel').textContent=selection.kind==='account'?'Account':item.type==='income'?'Income source':'Expense category';
+    $('#detailBalanceLabel').textContent=selection.kind==='account'?'Current balance':item.type==='income'?'Available income':'Total expenses · selected period';
+    const from=$('#detailFrom').value||detailFrom||dateOffset(0,1),to=$('#detailTo').value||detailTo||date();
+    if($('#detailFrom').value!==from)$('#detailFrom').value=from;if($('#detailTo').value!==to)$('#detailTo').value=to;
+    detailFrom=from;detailTo=to;
+    const matching=transactionsForItem(p,selection),activeInRange=matching.filter(t=>!t.archived&&(!from||t.date>=from)&&(!to||t.date<=to));
+    let total=selection.kind==='account'?Number(item.balance||0):item.type==='income'?incomeSourceAvailable(item.id):activeInRange.filter(t=>t.type==='expense').reduce((n,t)=>n+Number(t.amount||0),0);
+    $('#detailBalance').textContent=money(total);
+    const query=($('#detailSearch').value||'').trim().toLowerCase(),filter=$('#detailTypeFilter').value;
+    const rows=matching.filter(t=>(!from||t.date>=from)&&(!to||t.date<=to)&&(filter==='archived'?!!t.archived:!t.archived&&(filter==='all'||t.type===filter))&&((t.name||'')+' '+(t.note||'')+' '+(t.categoryName||'')+' '+(t.walletName||'')+' '+(t.toWalletName||'')).toLowerCase().includes(query)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||''));
+    $('#detailRangeLabel').textContent=from+' – '+to;$('#detailTransactionCount').textContent=rows.length+' record'+(rows.length===1?'':'s');
+    $('#detailActivityList').innerHTML=rows.map(txRow).join('')||'<div class="empty-state">No transactions in this date range.</div>';
+  }
+  function openItemDetails(kind,id){
+    const p=profile(),item=kind==='account'?p?.wallets?.find(w=>w.id===id):p?.categories?.find(c=>c.id===id);if(!p||!item)return;
+    detailSelection={kind,id,name:item.name};detailFrom=dateOffset(0,1);detailTo=date();$('#detailSearch').value='';$('#detailTypeFilter').value='all';
+    setView('item-details');
+  }
+  function editDetailItem(){
+    if(!detailSelection)return;
+    if(detailSelection.kind==='account')openModal('Edit account',walletForm(detailSelection.id));
+    else{const item=cat(detailSelection.id);if(item)openModal('Edit category',categoryForm(item.type,item.id));}
   }
   function renderBudgets(){
     const cc=cats('expense'),s=sums().expense,total=cc.reduce((n,c)=>n+Number(c.budget||0),0);
@@ -599,6 +770,7 @@
     $('#currencySetting').value=profile()?.currency||'KZT';$('#currencySetting').disabled=!profile();$('#themeLabel').textContent=state.theme==='dark'?'Dark':'Light';$('#themeSetting').classList.toggle('on',state.theme==='dark');
     $('#demoCleanupPanel').hidden=demoCleanupDone||(!demoTransactionReviewRows().length&&!demoAssetReviewRows().length);
     $('#profileList').innerHTML=state.profiles.map(p=>'<div class="profile-row"><span class="profile-avatar">'+esc(initials(p.name))+'</span><strong>'+esc(p.name)+'</strong><small>'+(p.id===state.current?'Current profile':'Local profile')+'</small></div>').join('')||'<p class="empty-state">No profiles yet.</p>';
+    renderTrashSettings();
     updateAccountUI();
   }
   const iconSet=['🏠','🛒','🚗','🛍️','💊','☕','✦','💼','🌱','💳','💵','🎁'];
@@ -671,15 +843,16 @@
       p.transactions=p.transactions||[];p.categories=p.categories||[];p.wallets=p.wallets||[];p.debts=p.debts||[];
       const selected=removeByProfile.get(p.id)||{transactions:new Set(),assets:new Set()},before=(p.transactions||[]).length;
       p.transactions=(p.transactions||[]).filter(t=>!selected.transactions.has(t.id));removedTransactions+=before-p.transactions.length;
-      const usedCategories=new Set(p.transactions.map(t=>t.categoryId).filter(Boolean)),knownCategoryIds=new Set(p.categories.filter(isDemoCategory).map(c=>c.id));
+      const trashedItems=trashFor(p).flatMap(entry=>entry.items||[]),trashedCategoryIds=new Set(trashedItems.filter(x=>x.kind==='category').map(x=>x.item?.id).filter(Boolean)),trashedWalletIds=new Set(trashedItems.filter(x=>x.kind==='account').map(x=>x.item?.id).filter(Boolean)),trashedTransactions=trashedItems.filter(x=>x.kind==='transaction').map(x=>x.item).filter(Boolean);
+      const usedCategories=new Set([...p.transactions,...trashedTransactions].flatMap(t=>[t.categoryId,t.incomeSourceId,...(t.sourceBalanceEffects||[]).map(effect=>effect.categoryId)].filter(Boolean)).concat(Array.from(trashedCategoryIds))),knownCategoryIds=new Set(p.categories.filter(isDemoCategory).map(c=>c.id));
       const removableCategories=new Set(p.categories.filter(c=>selected.assets.has('category:'+c.id)&&isDemoCategory(c)&&!usedCategories.has(c.id)&&!p.categories.some(child=>child.parentId===c.id&&!knownCategoryIds.has(child.id))).map(c=>c.id));
       p.categories=p.categories.filter(c=>!removableCategories.has(c.id));removedAssets+=removableCategories.size;
-      const usedWallets=new Set(p.transactions.flatMap(t=>[t.walletId,t.toWalletId].filter(Boolean)));
+      const usedWallets=new Set([...p.transactions,...trashedTransactions].flatMap(t=>[t.walletId,t.toWalletId].filter(Boolean)).concat(Array.from(trashedWalletIds)));
       const removableWallets=new Set(p.wallets.filter(w=>selected.assets.has('wallet:'+w.id)&&isDemoWallet(w)&&!usedWallets.has(w.id)).map(w=>w.id));
       p.wallets=p.wallets.filter(w=>!removableWallets.has(w.id));removedAssets+=removableWallets.size;
       const oldDebtCount=p.debts.length;p.debts=p.debts.filter(d=>!(selected.assets.has('debt:'+d.id)&&isDemoDebt(d)));removedAssets+=oldDebtCount-p.debts.length;
     });
-    state.profiles=state.profiles.filter(p=>{const selected=removeByProfile.get(p.id);const empty=!(p.transactions||[]).length&&!(p.categories||[]).length&&!(p.wallets||[]).length&&!(p.debts||[]).length;if(selected?.assets.has('profile:'+p.id)&&p.id==='home'&&p.name==="Aida's home"&&empty){removedProfiles++;return false}return true});
+    state.profiles=state.profiles.filter(p=>{const selected=removeByProfile.get(p.id);const empty=!(p.transactions||[]).length&&!(p.categories||[]).length&&!(p.wallets||[]).length&&!(p.debts||[]).length&&!trashFor(p).length&&!(p.deletionLog||[]).length;if(selected?.assets.has('profile:'+p.id)&&p.id==='home'&&p.name==="Aida's home"&&empty){removedProfiles++;return false}return true});
     if(!state.profiles.some(p=>p.id===state.current))state.current=state.profiles[0]?.id||'';
     demoCleanupDone=true;localStorage.setItem(DEMO_CLEANUP_DONE_KEY,'done');
     save();closeModal();render();renderSettings();
@@ -698,7 +871,15 @@
     const reportTab=e.target.closest('[data-report-section]');if(reportTab){setReportSection(reportTab.dataset.reportSection);return}
     const go=e.target.closest('[data-go]');if(go){setView(go.dataset.go);return}
     const addc=e.target.closest('[data-add-category]');if(addc){if(!ensureProfile())return;openModal('Add a category',categoryForm(addc.dataset.addCategory));return}
-    const ct=e.target.closest('.category-card');if(ct){openTransaction(ct.dataset.type,ct.dataset.categoryId);return}
+    const ct=e.target.closest('.category-card');if(ct){openItemDetails('category',ct.dataset.categoryId);return}
+    if(e.target.closest('#detailBack')){setView('overview');return}
+    if(e.target.closest('#detailEdit')){editDetailItem();return}
+    if(e.target.closest('#detailAdd')){if(!detailSelection)return;if(detailSelection.kind==='account')openTransaction('expense','',detailSelection.id);else{const item=cat(detailSelection.id);if(item)openTransaction(item.type,item.id)}return}
+    const deleteChoice=e.target.closest('[data-delete-choice]');if(deleteChoice){applyDeleteChoice(deleteChoice.dataset.deleteChoice);return}
+    const modalTrash=e.target.closest('#modalTrash');if(modalTrash){openDeleteConfirmation(modalTrash.dataset.deleteKind,modalTrash.dataset.deleteId);return}
+    const deleteTx=e.target.closest('[data-delete-transaction]');if(deleteTx){openDeleteConfirmation('transaction',deleteTx.dataset.deleteTransaction);return}
+    const restoreTx=e.target.closest('[data-restore-transaction]');if(restoreTx){const t=profile()?.transactions?.find(x=>x.id===restoreTx.dataset.restoreTransaction);if(t){t.archived=false;save();render();toast('Transaction restored')}return}
+    const restoreTrash=e.target.closest('[data-restore-trash-id]');if(restoreTrash){restoreTrashEntry(restoreTrash.dataset.restoreTrashProfile,restoreTrash.dataset.restoreTrashId);return}
     const arrange=e.target.closest('[data-toggle-category-arrange]');if(arrange){categoryArrangeMode=!categoryArrangeMode;$('#modalBody').innerHTML=categoryManagerMarkup();return}
     const accountArrange=e.target.closest('[data-toggle-wallet-arrange]');if(accountArrange){categoryArrangeMode=!categoryArrangeMode;$('#modalBody').innerHTML=walletManagerMarkup();return}
     const moveCategoryButton=e.target.closest('[data-move-category]');if(moveCategoryButton){moveCategory(moveCategoryButton.dataset.moveCategory,Number(moveCategoryButton.dataset.direction));return}
@@ -706,7 +887,7 @@
     const ec=e.target.closest('[data-edit-category]');if(ec){const existing=cat(ec.dataset.editCategory);openModal('Edit category',categoryForm(existing&&existing.type||'expense',ec.dataset.editCategory));return}
     if(e.target.closest('#activityAdd')){openTransaction('expense');return}
     if(e.target.closest('#addWallet')){if(!ensureProfile())return;openModal('Add an account',walletForm());return}
-    const wc=e.target.closest('.wallet-card');if(wc){openModal('Wallet',walletForm(wc.dataset.walletId));return}
+    const wc=e.target.closest('.wallet-card');if(wc){openItemDetails('account',wc.dataset.walletId);return}
     if(e.target.closest('#prevMonth')){month=new Date(month.getFullYear(),month.getMonth()-1,1);render();return}
     if(e.target.closest('#nextMonth')){month=new Date(month.getFullYear(),month.getMonth()+1,1);render();return}
     if(e.target.closest('#themeToggle,#themeSetting')){state.theme=state.theme==='dark'?'light':'dark';document.body.classList.toggle('dark',state.theme==='dark');save();renderSettings();return}
@@ -737,9 +918,9 @@
     const ic=e.target.closest('[data-icon]');if(ic){icon=ic.dataset.icon;$$('[data-icon]').forEach(x=>x.classList.toggle('selected',x===ic));return}
     const co=e.target.closest('[data-color]');if(co){color=co.dataset.color;$$('[data-color]').forEach(x=>x.classList.toggle('selected',x===co));return}
     const switchProfile=e.target.closest('[data-switch-profile]');if(switchProfile){state.current=switchProfile.dataset.switchProfile;save();closeModal();render();toast('Profile switched');return}
-    const archive=e.target.closest('[data-archive-category]');if(archive){const item=cat(archive.dataset.archiveCategory),restore=!!item?.archived;if(restore||confirm('Archive this category and its subcategories? Historical transactions and budgets will be preserved.')){archiveCategory(archive.dataset.archiveCategory,restore);toast(restore?'Category restored':'Category archived')}return}
+    const archive=e.target.closest('[data-archive-category]');if(archive){const item=cat(archive.dataset.archiveCategory),restore=!!item?.archived;if(restore){archiveCategory(archive.dataset.archiveCategory,true);toast('Category restored')}else openDeleteConfirmation('category',archive.dataset.archiveCategory);return}
     const restoreCategory=e.target.closest('[data-restore-category]');if(restoreCategory){archiveCategory(restoreCategory.dataset.restoreCategory,true);return}
-    const archivedWallet=e.target.closest('[data-archive-wallet]');if(archivedWallet){if(confirm('Archive this account? Its balance and transaction history will be preserved.')){archiveWallet(archivedWallet.dataset.archiveWallet,false);toast('Account archived')}return}
+    const archivedWallet=e.target.closest('[data-archive-wallet]');if(archivedWallet){openDeleteConfirmation('account',archivedWallet.dataset.archiveWallet);return}
     const restoreWallet=e.target.closest('[data-restore-wallet]');if(restoreWallet){archiveWallet(restoreWallet.dataset.restoreWallet,true);return}
     const editWallet=e.target.closest('[data-edit-wallet]');if(editWallet){openModal('Edit account',walletForm(editWallet.dataset.editWallet));return}
     if(e.target.closest('[data-add-wallet]')){openModal('Add an account',walletForm());return}
@@ -776,7 +957,7 @@
     }
     if(f.id==='debtForm'){if(!p){openProfileForm();return}p.debts=p.debts||[];p.debts.push({id:uid(),name:fd.get('name').trim(),direction:fd.get('direction'),amount:Number(fd.get('amount')),note:fd.get('note').trim()});save();closeModal();render();toast('Debt saved');return}
     if(f.id==='paymentForm'){const d=p.debts.find(x=>x.id===f.dataset.id);if(d){d.amount=Math.max(0,d.amount-Number(fd.get('amount')));if(!d.amount)p.debts=p.debts.filter(x=>x.id!==d.id)}save();closeModal();render();toast('Debt balance updated');return}
-    if(f.id==='profileForm'){const p2={id:uid(),name:fd.get('name').trim(),currency:'KZT',categories:[],wallets:[],transactions:[],debts:[]};state.profiles.push(p2);state.current=p2.id;save();closeModal();render();toast('Profile created');return}
+    if(f.id==='profileForm'){const p2={id:uid(),name:fd.get('name').trim(),currency:'KZT',categories:[],wallets:[],transactions:[],debts:[],trash:[],deletionLog:[]};state.profiles.push(p2);state.current=p2.id;save();closeModal();render();toast('Profile created');return}
   });
   document.addEventListener('click',(e)=>{
     if(suppressDraggedClick&&e.target.closest('.category-card,.wallet-card')){
@@ -789,6 +970,7 @@
   document.addEventListener('pointercancel',(e)=>finishMoneyGesture(e,true));
   window.addEventListener('blur',cancelMoneyGesture);
   $('#activitySearch').addEventListener('input',renderActivity);$('#typeFilter').addEventListener('change',renderActivity);$('#reportPeriod').addEventListener('change',renderReports);
+  $('#detailSearch').addEventListener('input',renderItemDetails);$('#detailTypeFilter').addEventListener('change',renderItemDetails);$('#detailFrom').addEventListener('change',renderItemDetails);$('#detailTo').addEventListener('change',renderItemDetails);
   $('#monthInput').addEventListener('change',(e)=>{const parts=e.target.value.split('-').map(Number);if(parts.length===2&&parts[0]&&parts[1]){month=new Date(parts[0],parts[1]-1,1);render()}});
   $('#currencySetting').addEventListener('change',(e)=>{const p=profile();if(!p)return;p.currency=e.target.value;save();render();toast('Currency updated')});
   $('#importCsv').addEventListener('change',(e)=>{

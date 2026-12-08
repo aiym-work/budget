@@ -141,6 +141,7 @@ returns jsonb language plpgsql security definer set search_path = public, pg_tem
 declare
   v_uid uuid := auth.uid(); v_hid uuid; v_email text; v_name text;
   v_data jsonb; v_profiles jsonb := '[]'::jsonb; v_profile jsonb; v_txn jsonb; v_txs jsonb;
+  v_entry jsonb; v_entry_out jsonb; v_trash jsonb; v_now timestamptz := now();
 begin
   if v_uid is null then raise exception 'Sign in is required'; end if;
   if exists(select 1 from public.household_members where user_id = v_uid) then raise exception 'This account already belongs to a household'; end if;
@@ -161,10 +162,21 @@ begin
     v_txs := '[]'::jsonb;
     if jsonb_typeof(v_profile->'transactions')='array' then
       for v_txn in select value from jsonb_array_elements(v_profile->'transactions') loop
-        v_txs := v_txs || jsonb_build_array(v_txn || jsonb_build_object('authorId',v_uid,'authorName',v_name,'createdAt',now(),'updatedBy',v_uid,'updatedByName',v_name,'updatedAt',now()));
+        v_txs := v_txs || jsonb_build_array(v_txn || jsonb_build_object('authorId',v_uid,'authorName',v_name,'createdAt',v_now,'updatedBy',v_uid,'updatedByName',v_name,'updatedAt',v_now));
       end loop;
       v_profile := jsonb_set(v_profile,'{transactions}',v_txs,true);
     end if;
+    v_trash := '[]'::jsonb;
+    for v_entry in select value from jsonb_array_elements(coalesce(v_profile->'trash','[]'::jsonb)) loop
+      v_entry_out := v_entry || jsonb_build_object(
+        'deletedAt',coalesce(nullif(v_entry->>'deletedAt','')::timestamptz,v_now),
+        'purgeAt',v_now+interval '30 days',
+        'deletedById',v_uid,'deletedByName',v_name);
+      v_trash := v_trash || jsonb_build_array(v_entry_out);
+    end loop;
+    v_profile := jsonb_set(v_profile,'{trash}',v_trash,true);
+    v_profile := jsonb_set(v_profile,'{deletionLog}',coalesce(v_profile->'deletionLog','[]'::jsonb),true);
+    v_profile := v_profile - 'restoreClaims';
     v_profiles := v_profiles || jsonb_build_array(v_profile);
   end loop;
   v_data := jsonb_set(v_data,'{profiles}',v_profiles,true);
@@ -252,6 +264,8 @@ declare
   v_uid uuid := auth.uid(); v_member public.household_members%rowtype; v_row public.household_state%rowtype;
   v_old jsonb; v_new jsonb; v_profiles jsonb := '[]'::jsonb; v_profile jsonb; v_transactions jsonb;
   v_tx jsonb; v_old_tx jsonb; v_tx_out jsonb; v_idx integer; v_pidx integer; v_now timestamptz := now();
+  v_old_profile jsonb; v_old_entry jsonb; v_entry jsonb; v_entry_out jsonb; v_trash jsonb;
+  v_restore_item jsonb; v_deleted_at timestamptz; v_purge_at timestamptz;
   v_hash text; v_mut public.household_mutations%rowtype; v_existing_id text; v_name text;
 begin
   if v_uid is null then raise exception 'Sign in is required'; end if;
@@ -283,7 +297,43 @@ begin
   end if;
   v_old := v_row.data;
   v_name := v_member.display_name;
+  if exists (
+    select 1 from jsonb_array_elements(coalesce(v_old->'profiles','[]'::jsonb)) as oldp(value)
+    where (jsonb_array_length(coalesce(oldp.value->'trash','[]'::jsonb))>0
+        or jsonb_array_length(coalesce(oldp.value->'deletionLog','[]'::jsonb))>0)
+      and not exists(select 1 from jsonb_array_elements(p_data->'profiles') as newp(value) where newp.value->>'id'=oldp.value->>'id')
+  ) then raise exception 'A profile with recoverable Trash cannot be removed'; end if;
   for v_profile, v_pidx in select value, ordinality::integer-1 from jsonb_array_elements(p_data->'profiles') with ordinality loop
+    select oldp.value into v_old_profile from jsonb_array_elements(coalesce(v_old->'profiles','[]'::jsonb)) as oldp(value)
+      where oldp.value->>'id'=v_profile->>'id' limit 1;
+    v_old_profile := coalesce(v_old_profile,'{"trash":[],"deletionLog":[]}'::jsonb);
+    if exists (
+      select 1 from jsonb_array_elements(coalesce(v_old_profile->'deletionLog','[]'::jsonb)) as log(value)
+      where (log.value->>'kind'='category' and exists(select 1 from jsonb_array_elements(coalesce(v_profile->'categories','[]'::jsonb)) as x(value) where x.value->>'id'=log.value->>'id'))
+         or (log.value->>'kind'='account' and exists(select 1 from jsonb_array_elements(coalesce(v_profile->'wallets','[]'::jsonb)) as x(value) where x.value->>'id'=log.value->>'id'))
+         or (log.value->>'kind'='transaction' and exists(select 1 from jsonb_array_elements(coalesce(v_profile->'transactions','[]'::jsonb)) as x(value) where x.value->>'id'=log.value->>'id'))
+    ) then raise exception 'A permanently deleted record cannot be reintroduced from an offline copy'; end if;
+    for v_old_entry in
+      select oldentry.value from jsonb_array_elements(coalesce(v_old_profile->'trash','[]'::jsonb)) as oldentry(value)
+      where not exists(select 1 from jsonb_array_elements(coalesce(v_profile->'trash','[]'::jsonb)) as currententry(value) where currententry.value->>'id'=oldentry.value->>'id')
+    loop
+      if coalesce(nullif(v_old_entry->>'purgeAt','')::timestamptz,'-infinity'::timestamptz)<=v_now then raise exception 'This Trash item has passed its recovery deadline'; end if;
+      if not exists(select 1 from jsonb_array_elements(coalesce(v_profile->'restoreClaims','[]'::jsonb)) as claim(value) where claim.value->>'id'=v_old_entry->>'id') then
+        raise exception 'A Trash item can only be removed by an explicit restore';
+      end if;
+      for v_restore_item in select entry.value from jsonb_array_elements(coalesce(v_old_entry->'items','[]'::jsonb)) as entry(value) loop
+        if v_restore_item->>'kind'='category' and not exists(select 1 from jsonb_array_elements(coalesce(v_profile->'categories','[]'::jsonb)) as x(value) where x.value->>'id'=v_restore_item->'item'->>'id') then raise exception 'Restore the complete deleted category group'; end if;
+        if v_restore_item->>'kind'='account' and not exists(select 1 from jsonb_array_elements(coalesce(v_profile->'wallets','[]'::jsonb)) as x(value) where x.value->>'id'=v_restore_item->'item'->>'id') then raise exception 'Restore the complete deleted account group'; end if;
+        if v_restore_item->>'kind'='transaction' and not exists(select 1 from jsonb_array_elements(coalesce(v_profile->'transactions','[]'::jsonb)) as x(value) where x.value->>'id'=v_restore_item->'item'->>'id') then raise exception 'Restore the complete deleted transaction group'; end if;
+      end loop;
+    end loop;
+    if exists (
+      select 1 from jsonb_array_elements(coalesce(v_profile->'trash','[]'::jsonb)) as e(value)
+      cross join lateral jsonb_array_elements(coalesce(e.value->'items','[]'::jsonb)) as item(value)
+      where (item.value->>'kind'='category' and exists(select 1 from jsonb_array_elements(coalesce(v_profile->'categories','[]'::jsonb)) as x(value) where x.value->>'id'=item.value->'item'->>'id'))
+         or (item.value->>'kind'='account' and exists(select 1 from jsonb_array_elements(coalesce(v_profile->'wallets','[]'::jsonb)) as x(value) where x.value->>'id'=item.value->'item'->>'id'))
+         or (item.value->>'kind'='transaction' and exists(select 1 from jsonb_array_elements(coalesce(v_profile->'transactions','[]'::jsonb)) as x(value) where x.value->>'id'=item.value->'item'->>'id'))
+    ) then raise exception 'A record cannot be active and in Trash at the same time'; end if;
     v_transactions := '[]'::jsonb;
     if jsonb_typeof(v_profile->'transactions')='array' then
       for v_tx, v_idx in select value, ordinality::integer-1 from jsonb_array_elements(v_profile->'transactions') with ordinality loop
@@ -314,6 +364,22 @@ begin
       end loop;
       v_profile := jsonb_set(v_profile,'{transactions}',v_transactions,true);
     end if;
+    v_trash := '[]'::jsonb;
+    for v_entry in select entry.value from jsonb_array_elements(coalesce(v_profile->'trash','[]'::jsonb)) as entry(value) loop
+      select oldentry.value into v_old_entry from jsonb_array_elements(coalesce(v_old_profile->'trash','[]'::jsonb)) as oldentry(value)
+        where oldentry.value->>'id'=v_entry->>'id' limit 1;
+      if v_old_entry is not null then
+        v_entry_out := v_old_entry;
+      else
+        v_deleted_at := v_now;
+        v_purge_at := v_now+interval '30 days';
+        v_entry_out := v_entry || jsonb_build_object('deletedAt',v_deleted_at,'purgeAt',v_purge_at,'deletedById',v_uid,'deletedByName',v_name);
+      end if;
+      v_trash := v_trash || jsonb_build_array(v_entry_out);
+    end loop;
+    v_profile := jsonb_set(v_profile,'{trash}',v_trash,true);
+    v_profile := jsonb_set(v_profile,'{deletionLog}',coalesce(v_old_profile->'deletionLog','[]'::jsonb),true);
+    v_profile := v_profile - 'restoreClaims';
     v_profiles := v_profiles || jsonb_build_array(v_profile);
   end loop;
   v_new := jsonb_set(p_data,'{profiles}',v_profiles,true);
@@ -323,6 +389,61 @@ begin
   return jsonb_build_object('ok',true,'revision',v_row.revision,'data',v_new,'duplicate',false);
 end;
 $$;
+
+-- Recoverable Trash lives in household_state JSON so existing household rows need
+-- no backfill. This job removes expired contents, retains id-only tombstones to
+-- prevent stale offline devices from resurrecting purged records, and publishes
+-- a new revision so every connected device receives the purge.
+create or replace function public.purge_expired_household_trash()
+returns integer language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_row public.household_state%rowtype; v_profile jsonb; v_profiles jsonb; v_entry jsonb;
+  v_item jsonb; v_trash jsonb; v_log jsonb; v_new_data jsonb; v_now timestamptz := now();
+  v_profile_changed boolean; v_state_changed boolean; v_purged integer := 0;
+begin
+  for v_row in select * from public.household_state for update loop
+    v_profiles := '[]'::jsonb; v_state_changed := false;
+    for v_profile in select item.value from jsonb_array_elements(coalesce(v_row.data->'profiles','[]'::jsonb)) as item(value) loop
+      v_trash := '[]'::jsonb; v_log := coalesce(v_profile->'deletionLog','[]'::jsonb); v_profile_changed := false;
+      for v_entry in select item.value from jsonb_array_elements(coalesce(v_profile->'trash','[]'::jsonb)) as item(value) loop
+        if coalesce(nullif(v_entry->>'purgeAt','')::timestamptz,'-infinity'::timestamptz)<=v_now then
+          for v_item in select item.value from jsonb_array_elements(coalesce(v_entry->'items','[]'::jsonb)) as item(value) loop
+            if v_item->'item'->>'id' is not null and v_item->>'kind' in ('category','account','transaction') then
+              v_log := v_log || jsonb_build_array(jsonb_build_object('id',v_item->'item'->>'id','kind',v_item->>'kind','profileId',v_profile->>'id','deletedAt',v_entry->>'deletedAt','purgedAt',v_now));
+            end if;
+          end loop;
+          v_profile_changed := true; v_state_changed := true; v_purged := v_purged+1;
+        else
+          v_trash := v_trash || jsonb_build_array(v_entry);
+        end if;
+      end loop;
+      if v_profile_changed then
+        v_profile := jsonb_set(v_profile,'{trash}',v_trash,true);
+        v_profile := jsonb_set(v_profile,'{deletionLog}',v_log,true);
+      end if;
+      v_profiles := v_profiles || jsonb_build_array(v_profile);
+    end loop;
+    if v_state_changed then
+      v_new_data := jsonb_set(v_row.data,'{profiles}',v_profiles,true);
+      update public.household_state set data=v_new_data,revision=revision+1,updated_at=v_now,updated_by=null where household_id=v_row.household_id;
+    end if;
+  end loop;
+  return v_purged;
+end;
+$$;
+
+revoke all on function public.purge_expired_household_trash() from public, anon, authenticated;
+
+-- pg_cron is available on Supabase Free. Replace the named schedule idempotently
+-- whenever this schema is rerun.
+create extension if not exists pg_cron with schema pg_catalog;
+do $$
+declare v_job_id bigint;
+begin
+  select jobid into v_job_id from cron.job where jobname='tally-purge-expired-trash' limit 1;
+  if v_job_id is not null then perform cron.unschedule(v_job_id); end if;
+  perform cron.schedule('tally-purge-expired-trash','17 * * * *','select public.purge_expired_household_trash();');
+end $$;
 
 revoke all on function public.get_my_household() from public, anon;
 revoke all on function public.create_household(text,jsonb) from public, anon;
