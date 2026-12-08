@@ -436,6 +436,11 @@ body.dark .household-member, body.dark .migration-compare > div, body.dark .invi
 .trash-row { display: flex; align-items: center; gap: 9px; padding: 10px 0; border-top: 1px solid var(--line); }
 .trash-icon { width: 26px; height: 26px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: var(--surface-soft); color: var(--muted); font-size: 16px; }
 .trash-copy { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.trash-related { margin-top: 3px; color: var(--muted); font-size: 9px; }
+.trash-related summary { width: fit-content; cursor: pointer; color: var(--green); }
+.trash-related ul { display: grid; gap: 5px; margin: 5px 0 2px; padding: 0 0 0 14px; }
+.trash-related li { padding-left: 1px; color: var(--text); }
+.trash-related li small { display: block; margin-top: 1px; color: var(--muted); font-size: 8px; }
 .trash-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
 .trash-copy small { color: var(--muted); font-size: 8px; line-height: 1.4; }
 .trash-copy .trash-deadline { color: var(--green); }
