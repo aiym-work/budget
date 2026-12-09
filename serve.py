@@ -34,7 +34,7 @@ class CoCoinHandler(SimpleHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the CoCoin personal finance prototype.")
+    parser = argparse.ArgumentParser(description="Run the CoCoin development server.")
     parser.add_argument("--port", type=int, default=4173)
     parser.add_argument("--host", "--bind", dest="host", default="0.0.0.0")
     args = parser.parse_args()

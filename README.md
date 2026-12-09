@@ -1,6 +1,6 @@
-# CoCoin — household finance
+# CoCoin
 
-A free, local-first finance app with a compact income, accounts, and expenses board. It is built with original HTML, CSS, and JavaScript and has no build step. The Supabase JavaScript client is bundled locally.
+CoCoin is a household budgeting application built with HTML, CSS, and JavaScript. Data is stored locally or synchronized through Supabase.
 
 New installs open with no profiles, accounts, categories, transactions, budgets, or debts. Create a profile in the app and add only the data you want. Earlier installs can use **Settings → Demo data cleanup → Review demo data** once; candidates start unchecked, a local backup is saved before changes, and only selected matches are removed after confirmation. Existing user records are preserved.
 

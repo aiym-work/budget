@@ -2,7 +2,7 @@
   "id": "./",
   "name": "CoCoin",
   "short_name": "CoCoin",
-  "description": "A simple private household budget.",
+  "description": "Couple budget",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -903,7 +903,7 @@
     document.body.classList.toggle('item-details-open',next==='item-details');
     const navView=next==='item-details'?'overview':next;
     $$('.nav-item').forEach(b=>{const active=b.dataset.view===navView;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
-    document.title='CoCoin — '+(next==='item-details'?(detailSelection&&detailSelection.name||'Details'):({overview:'Dashboard',activity:'History',reports:'Report',settings:'Settings'})[next]);
+    document.title='CoCoin';
     render();window.scrollTo(0,0);
   }
   function setReportSection(next){
