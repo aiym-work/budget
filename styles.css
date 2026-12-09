@@ -97,6 +97,8 @@ select { height: 34px; padding: 0 9px; border: 1px solid var(--line); border-rad
 .activity-list { padding-top: 2px; }
 .transaction-row { min-height: 49px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
 .transaction-row:last-child { border-bottom: 0; }
+.transaction-open { min-width: 0; min-height: 49px; display: flex; flex: 1; align-items: center; gap: 10px; padding: 7px 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.transaction-open:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 7px; }
 .transaction-icon { width: 30px; height: 30px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: var(--surface-soft); font-size: 14px; }
 .transaction-copy { min-width: 0; flex: 1; }
 .transaction-copy strong { display: block; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 600; }
@@ -470,6 +472,9 @@ body.dark .household-member, body.dark .migration-compare > div, body.dark .invi
 .transaction-archived { opacity: .72; }
 .archived-tag { display: inline-block; margin-left: 5px; padding: 2px 4px; border-radius: 4px; background: var(--surface-soft); color: var(--muted); font-size: 7px; font-weight: 500; vertical-align: middle; }
 .planned-badge { display: inline-block; margin-left: 5px; padding: 2px 5px; border-radius: 5px; background: #fff3d7; color: #8a6517; font-size: 7px; font-weight: 650; vertical-align: middle; }
+.transaction-edit-form .form-field input, .transaction-edit-form .form-field select, .transaction-edit-form .form-field textarea { min-height: 40px; font-size: 11px; }
+.transaction-edit-form .form-field textarea { min-height: 54px; }
+.transaction-edit-form .modal-actions { position: sticky; bottom: 0; padding-top: 8px; background: var(--surface); }
 .trash-row { display: flex; align-items: center; gap: 9px; padding: 10px 0; border-top: 1px solid var(--line); }
 .trash-icon { width: 26px; height: 26px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: var(--surface-soft); color: var(--muted); font-size: 16px; }
 .trash-copy { min-width: 0; flex: 1; display: grid; gap: 3px; }
