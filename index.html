@@ -78,6 +78,7 @@
           <label class="searchbox"><span aria-hidden="true">⌕</span><input id="detailSearch" placeholder="Search comments" aria-label="Search item transactions"></label>
           <div class="detail-filter-row"><select id="detailTypeFilter" aria-label="Filter item transactions"><option value="all">All activity</option><option value="income">Income</option><option value="expense">Expenses</option><option value="transfer">Transfers</option><option value="archived">Archived</option></select><label><span>From</span><input id="detailFrom" type="date" aria-label="Start date"></label><label><span>To</span><input id="detailTo" type="date" aria-label="End date"></label></div>
         </div>
+        <section class="panel item-detail-subcategories" id="detailSubcategories" hidden><div class="panel-heading"><div><h2>Subcategories</h2><p>Spending and transaction history within this category.</p></div><button class="button button-outline" id="detailAddSubcategory" type="button">＋ Add</button></div><div id="detailSubcategoryList"></div></section>
         <section class="panel item-detail-history"><div class="panel-heading"><div><h2>Transactions</h2><p id="detailRangeLabel"></p></div><span id="detailTransactionCount" class="section-total"></span></div><div id="detailActivityList" class="activity-list"></div></section>
         <button class="detail-add-button" id="detailAdd" type="button" aria-label="Add transaction">＋</button>
       </section>
@@ -127,8 +128,9 @@
         </section>
         <section class="report-panel" id="budgetsView" data-report-panel="budgets" hidden>
           <div class="report-module-heading"><h2>Category budgets</h2><span>Monthly limits</span></div>
+          <div class="budget-month-tools"><label><span>Calendar month</span><input id="budgetMonth" type="month" aria-label="Budget month"></label><button class="button button-outline" id="copyPreviousBudgets" type="button">Copy previous month</button></div>
           <div class="budget-summary" id="budgetSummary"></div>
-          <section class="panel budgets-list-panel"><div class="panel-heading"><div><h2>Spending limits</h2><p>Set or adjust a limit for any expense category.</p></div></div><div id="budgetsList"></div></section>
+          <section class="panel budgets-list-panel"><div class="panel-heading"><div><h2>Spending limits</h2><p>Subcategory limits sit within their parent; overall spending is counted once.</p></div></div><form id="monthlyBudgetForm"><div id="budgetsList"></div><div class="budget-save-row"><button class="button button-primary" type="submit">Save monthly limits</button></div></form></section>
         </section>
         <section class="report-panel" id="debtsView" data-report-panel="debts" hidden>
           <div class="report-module-heading"><div><h2>Debt tracking</h2><span>Balances to repay or collect</span></div><button class="button button-outline" id="addDebt" type="button">＋ Add debt</button></div>

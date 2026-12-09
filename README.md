@@ -45,7 +45,9 @@ The Cloud environment also needs outbound access to `*.supabase.co` for live con
 - App updates and GitHub Pages deployments do not clear browser storage or Supabase rows. Schema setup uses additive/idempotent SQL and does not drop existing finance data. Keep regular JSON backups before major migrations.
 - Cloud hydration and restore show a review step. Current local data is backed up before an explicit replacement. The previous personal-cloud row remains available until the user chooses to migrate it.
 - In **Settings → Data & Backup**, export a true `.xlsx` workbook for a date range or the entire history. It has separate Transactions, Accounts, Categories, Income, Expenses, Budgets, Debts, and Monthly Statistics sheets. Export first attempts to save queued household changes and refresh from Supabase; offline, it exports the complete current local copy.
-- JSON backups include all profiles and app settings, plus accounts, categories/subcategories, transactions and audit details, debts, balances, and budgets. Restore validates the data and waits for confirmation, saving the current copy before replacement. An invalid file is never imported.
+- JSON backups include all profiles and app settings, plus accounts, categories/subcategories, transactions and audit details, debts, balances, legacy budget defaults, and per-month budget overrides. Restore validates the data and waits for confirmation, saving the current copy before replacement. An invalid file is never imported.
+- Income and expense transaction windows show a parent category's subcategories, **None**, and **＋ Add**; quick drag transactions also accept an optional comment. Parent details show each subcategory's share, amount, and expandable transaction history. Subcategories use the existing category archive and 30-day Trash flows, including linked transaction restoration.
+- Expense budgets have a calendar-month selector, per-category and optional subcategory limits, and an opt-in copy from the prior month. Existing `budget` values remain the fallback for months without an override. Summary spending and reports count each transaction once even when subcategory limits are shown alongside a parent limit.
 - Tapping an income source, account, or expense category opens its detail view with its balance or selected-period total, date range, search, filters, history, edit, and add actions. Dragging continues to use the pointer gesture and quick amount keypad.
 - Every transaction row in History and item details opens a prefilled editor for amount, local date, account, category, and comment. Saving keeps its ID, original author, and creation time, and records a separate editor and edit time; the existing transaction Trash action remains available in the editor.
 - The category and account editors share a searchable, scrollable icon library. Selecting an icon or color updates only that item's existing settings and syncs with the regular profile save.
@@ -62,7 +64,7 @@ The workflow in `.github/workflows/pages.yml` publishes the static site to `http
 
 - Income, expenses, transfers, and pointer-based drag-to-add transactions
 - Unlimited profiles, accounts, categories, and nested categories
-- Custom icons and colors, category budgets, transaction history, CSV import
+- Custom icons and colors, monthly category budgets, subcategories, transaction history, CSV import
 - Reports, debts, light/dark theme, and KZT default currency
 - Household sync, author attribution, retry-safe offline queue, date-range or full-history CSV/`.xlsx` exports, complete JSON backup/restore, installable offline PWA
 - No ads, subscriptions, paid gates, or third-party CDN dependency

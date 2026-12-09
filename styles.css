@@ -159,10 +159,27 @@ select { height: 34px; padding: 0 9px; border: 1px solid var(--line); border-rad
 .detail-track, .budget-row-track { height: 5px; overflow: hidden; border-radius: 5px; background: var(--surface-soft); }
 .detail-track i, .budget-row-track i { display: block; height: 100%; border-radius: 5px; background: var(--track, #79a585); }
 .detail-number { color: var(--muted); text-align: right; font-size: 8px; white-space: nowrap; }
+.item-detail-subcategories { margin-bottom: 10px; }
+.subcategory-detail-row { padding: 8px 0; border-top: 1px solid var(--line); }
+.subcategory-detail-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.subcategory-detail-heading .category-icon { width: 25px; height: 25px; font-size: 13px; }
+.subcategory-detail-copy { min-width: 0; display: grid; flex: 1; gap: 2px; }
+.subcategory-detail-copy strong { overflow: hidden; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.subcategory-detail-copy small { color: var(--muted); font-size: 8px; }
+.subcategory-detail-actions { display: flex; gap: 4px; }
+.subcategory-detail-actions .budget-edit-btn { padding: 5px 7px; }
+.subcategory-detail-row .detail-track { margin: 6px 0 0 33px; }
+.subcategory-history { margin: 3px 0 0 33px; }
+.subcategory-history summary { width: fit-content; padding: 4px 0; color: var(--muted); cursor: pointer; font-size: 8px; }
+.subcategory-history[open] { padding-bottom: 3px; }
+.subcategory-history .transaction-row, .subcategory-history .transaction-open { min-height: 42px; }
 .report-module-heading { display: flex; align-items: center; justify-content: space-between; gap: 9px; margin: 4px 0 11px; }
 .report-module-heading h2 { font-size: 15px; }
 .report-module-heading span { display: block; margin-top: 3px; color: var(--muted); font-size: 9px; }
 .budget-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-bottom: 10px; }
+.budget-month-tools { display: flex; align-items: end; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.budget-month-tools label { display: grid; gap: 4px; color: var(--muted); font-size: 8px; }
+.budget-month-tools input { height: 34px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 10px; }
 .summary-card { padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
 .summary-top { color: var(--muted); font-size: 8px; }
 .summary-card > strong { display: block; margin-top: 6px; font-size: 16px; }
@@ -172,6 +189,10 @@ select { height: 34px; padding: 0 9px; border: 1px solid var(--line); border-rad
 .budget-cat strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; }
 .budget-cat small { display: block; margin-top: 2px; color: var(--muted); font-size: 8px; }
 .budget-row-number { color: var(--muted); text-align: right; font-size: 8px; white-space: nowrap; }
+.budget-limit-control { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 8px; }
+.budget-limit-control input { width: 86px; min-width: 0; height: 31px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 9px; }
+.budget-subcategory-row .budget-cat { padding-left: calc(var(--budget-depth, 1) * 12px); }
+.budget-save-row { display: flex; justify-content: flex-end; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .budget-edit-btn, .debt-action { padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 8px; white-space: nowrap; }
 .debt-overview { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 10px; }
 .debt-hero { padding: 12px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
@@ -287,6 +308,8 @@ select { height: 34px; padding: 0 9px; border: 1px solid var(--line); border-rad
 .quick-context-copy { min-width: 0; display: grid; gap: 2px; }
 .quick-context-copy strong { font-size: 10px; }
 .quick-context-copy small { overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.quick-comment-field { margin: 8px 0 2px; }
+.quick-comment-field input { height: 34px; }
 .quick-amount { display: flex; align-items: baseline; justify-content: center; gap: 5px; min-height: 53px; margin-bottom: 9px; color: var(--text); }
 .quick-amount-currency { color: var(--muted); font-size: 17px; }
 .quick-amount-value { max-width: 250px; overflow: hidden; font-size: 31px; font-weight: 650; letter-spacing: -.9px; text-overflow: ellipsis; white-space: nowrap; }
@@ -298,8 +321,22 @@ select { height: 34px; padding: 0 9px; border: 1px solid var(--line); border-rad
 .quick-actions { display: grid; grid-template-columns: .8fr 1.2fr; gap: 7px; margin-top: 11px; }
 .quick-actions .button { min-height: 37px; }
 .quick-confirm:disabled { cursor: not-allowed; opacity: .42; }
+.subcategory-field { margin-top: 2px; }
+.subcategory-picker { display: grid; gap: 6px; min-width: 0; }
+.subcategory-choices { display: flex; align-items: stretch; gap: 6px; max-width: 100%; overflow-x: auto; padding: 2px 1px 5px; overscroll-behavior-inline: contain; scrollbar-width: thin; }
+.subcategory-choice { min-width: 62px; max-width: 100px; min-height: 48px; flex: 0 0 auto; display: grid; align-content: center; justify-items: center; gap: 2px; padding: 5px 8px; border: 1px solid transparent; border-radius: 10px; background: var(--surface-soft); color: var(--text); touch-action: manipulation; }
+.subcategory-choice > span { font-size: 15px; line-height: 1; }
+.subcategory-choice small { max-width: 84px; overflow: hidden; color: var(--muted); font-size: 8px; line-height: 1.15; text-overflow: ellipsis; white-space: nowrap; }
+.subcategory-choice.selected { border-color: #69a3d5; background: var(--soft); box-shadow: 0 0 0 1px #69a3d5 inset; }
+.subcategory-add > span { font-size: 19px; }
+.subcategory-inline-add { display: flex; align-items: center; gap: 5px; }
+.subcategory-inline-add[hidden] { display: none; }
+.subcategory-inline-add input { min-width: 0; height: 33px; flex: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 10px; }
+.subcategory-inline-add .button { min-height: 31px; padding: 6px 8px; }
 .manage-cats-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .manage-cats-tools p { margin: 0; color: var(--muted); font-size: 9px; }
+.profile-row-category { min-width: 0; display: grid; flex: 1; gap: 2px; }
+.profile-row-category > small { color: var(--muted); font-size: 8px; }
 .category-order-controls { display: flex; align-items: center; gap: 4px; }
 .category-order-controls button { width: 24px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; }
 .category-order-controls button:disabled { opacity: .35; cursor: default; }
@@ -390,9 +427,15 @@ body.dark .report-tab.active { box-shadow: 0 1px 4px rgba(0,0,0,.25); }
   .debt-row { grid-template-columns: 28px minmax(0, 1fr) auto; }
   .debt-action { grid-column: 2 / -1; justify-self: start; }
   .budget-category-row { grid-template-columns: minmax(110px, 1fr) 1fr auto; gap: 7px; }
-  .budget-row-number { display: none; }
-  .budget-row-track { grid-column: 1 / 3; grid-row: 2; }
-  .budget-edit-btn { grid-column: 3; grid-row: 1 / 3; }
+  .budget-category-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .budget-cat { grid-column: 1; grid-row: 1; }
+  .budget-limit-control { grid-column: 2; grid-row: 1; }
+  .budget-row-track { grid-column: 1 / -1; grid-row: 2; }
+  .budget-row-number { display: block; grid-column: 1 / -1; grid-row: 3; text-align: left; white-space: normal; }
+  .budget-save-row { justify-content: stretch; }
+  .budget-save-row .button { width: 100%; }
+  .budget-month-tools { align-items: end; }
+  .budget-month-tools .button { padding-right: 8px; padding-left: 8px; }
   .detail-budget-row { grid-template-columns: 105px 1fr 95px; gap: 6px; }
 }
 @media (max-width: 390px) {
