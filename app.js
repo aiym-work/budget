@@ -71,6 +71,11 @@
     if(limits&&Object.prototype.hasOwnProperty.call(limits,monthKey))return Math.max(0,Number(limits[monthKey])||0);
     return Math.max(0,Number(c.budget)||0);
   }
+  function editableKeyboardTarget(target){
+    if(!(target instanceof Element))return false;
+    if(target.isContentEditable||target.closest('[contenteditable="true"],[role="textbox"]'))return true;
+    return !!target.closest('input,textarea,select');
+  }
   function budgetMoveState(p,moveId){
     const events=(p?.budgetMoves||[]).filter(event=>event.targetId===moveId&&(event.kind==='undo'||event.kind==='restore')).sort((a,b)=>(Number(a.sequence)||0)-(Number(b.sequence)||0)||(a.createdAt||'').localeCompare(b.createdAt||'')||a.id.localeCompare(b.id));
     const lastEvent=events[events.length-1]||null;return {status:lastEvent?.kind==='undo'?'undone':'active',lastEvent};
@@ -1027,8 +1032,9 @@
       groups.push({item:child,amount,percent,rows:visibleRows});
     });
     const noneRows=actualRows.filter(t=>!assigned.has(t.id)),noneAmount=noneRows.reduce((n,t)=>n+Number(t.amount||0),0),noneVisibleRows=rows.filter(t=>t.type===item.type&&!children.some(child=>transactionInCategoryTree(p,t,child.id)));
+    const reportColors=item.type==='expense'?categoryReportColorMap(p):null;
     const groupMarkup=(group,isNone=false)=>{
-      const title=isNone?'None':group.item.name,percent=shareTotal?Math.min(100,(group.amount/shareTotal)*100):0,color=isNone?'#9aa19c':group.item.color||item.color||'#7ca984';
+      const title=isNone?'None':group.item.name,percent=shareTotal?Math.min(100,(group.amount/shareTotal)*100):0,color=isNone?'#9aa19c':reportColors?.get(group.item.id)||group.item.color||item.color||'#7ca984';
       const controls=isNone?'':group.item.archived?'<button type="button" class="budget-edit-btn" data-edit-category="'+esc(group.item.id)+'">Edit</button><button type="button" class="budget-edit-btn" data-restore-category="'+esc(group.item.id)+'">Restore</button>':'<button type="button" class="budget-edit-btn" data-edit-category="'+esc(group.item.id)+'">Edit</button><button type="button" class="budget-edit-btn" data-archive-category="'+esc(group.item.id)+'">Archive</button>';
       const transactionRows=group.rows.length?group.rows.map(txRow).join(''):'<div class="empty-state">No transactions for this subcategory in the selected range.</div>';
       return '<article class="subcategory-detail-row'+(!isNone&&group.item.archived?' archived-row':'')+'"><div class="subcategory-detail-heading"><span class="category-icon" style="background:'+color+'20;color:'+esc(color)+'">'+(isNone?'?':esc(group.item.icon||'◦'))+'</span><span class="subcategory-detail-copy"><strong>'+esc(title)+(group.item?.archived?' · Archived':'')+'</strong><small>'+money(group.amount)+' · '+percent.toFixed(0)+'%</small></span><span class="subcategory-detail-actions">'+controls+'</span></div><div class="detail-track"><i style="width:'+percent.toFixed(2)+'%;--track:'+esc(color)+'"></i></div><details class="subcategory-history"><summary>'+group.rows.length+' transaction'+(group.rows.length===1?'':'s')+'</summary><div class="activity-list">'+transactionRows+'</div></details></article>';
@@ -1072,11 +1078,12 @@
   }
   function renderBudgets(){
     const p=profile(),key=budgetMonth||keyMonth(new Date()),cc=cats('expense'),roots=cc.filter(c=>!c.parentId),spendTotal=totalExpenseForMonth(key);
+    const reportColors=categoryReportColorMap(p);
     $('#budgetMonth').value=key;
     const effectiveLimit=roots.reduce((sum,root)=>sum+categoryBudgetTree(root.id,key),0);
     $('#budgetSummary').innerHTML='<article class="summary-card"><div class="summary-top"><span>Budgeted</span></div><strong>'+money(effectiveLimit)+'</strong><small>'+esc(key)+'</small></article><article class="summary-card"><div class="summary-top"><span>Spent</span></div><strong>'+money(spendTotal)+'</strong><small>Transactions counted once</small></article><article class="summary-card"><div class="summary-top"><span>Remaining</span></div><strong>'+money(effectiveLimit-spendTotal)+'</strong><small>Budgeted minus actual spending</small></article>';
     const categoryDepth=c=>{let depth=0,parent=c.parentId,seen=new Set([c.id]);while(parent&&!seen.has(parent)){seen.add(parent);depth++;parent=cat(parent)?.parentId||''}return depth};
-    $('#budgetsList').innerHTML=cc.slice().sort((a,b)=>categoryDepth(a)-categoryDepth(b)||(p.categories.indexOf(a)-p.categories.indexOf(b))).map(c=>{const original=categoryBudget(c,key),limit=categoryEffectiveLimit(p,c,key),amount=categoryPeriodSpend(c.id,'expense',key),remaining=limit-amount,depth=categoryDepth(c),parent=c.parentId&&cat(c.parentId);return '<div class="budget-category-row '+(depth?'budget-subcategory-row':'')+'" style="--budget-depth:'+depth+'"><div class="budget-cat"><span class="category-icon" style="background:'+esc(c.color||'#7ca984')+'20;color:'+esc(c.color||'#7ca984')+'">'+esc(c.icon||'◦')+'</span><span><strong>'+esc(c.name)+'</strong><small>'+(parent?'Subcategory of '+esc(parent.name):'Category')+'</small></span></div><span class="budget-row-track"><i style="width:'+(limit?Math.min(100,amount/limit*100):0)+'%;background:'+esc(c.color||'#7ca984')+'"></i></span><span class="budget-row-number">Budgeted '+(limit?money(limit):'—')+' · Spent '+money(amount)+' · Remaining '+(limit?money(remaining):'—')+'</span><label class="budget-limit-control"><span>Original</span><input type="number" inputmode="decimal" min="0" step="any" data-budget-category="'+esc(c.id)+'" value="'+(original?esc(original):'')+'" placeholder="No limit" aria-label="'+esc(c.name)+' original monthly limit"></label></div>'}).join('')||'<div class="empty-state">Add an expense category to set monthly limits.</div>';
+    $('#budgetsList').innerHTML=cc.slice().sort((a,b)=>categoryDepth(a)-categoryDepth(b)||(p.categories.indexOf(a)-p.categories.indexOf(b))).map(c=>{const original=categoryBudget(c,key),limit=categoryEffectiveLimit(p,c,key),amount=categoryPeriodSpend(c.id,'expense',key),remaining=limit-amount,depth=categoryDepth(c),parent=c.parentId&&cat(c.parentId),categoryColor=reportColors.get(c.id)||c.color||'#7ca984';return '<div class="budget-category-row '+(depth?'budget-subcategory-row':'')+'" style="--budget-depth:'+depth+'"><div class="budget-cat"><span class="category-icon" style="background:'+esc(categoryColor)+'20;color:'+esc(categoryColor)+'">'+esc(c.icon||'◦')+'</span><span><strong>'+esc(c.name)+'</strong><small>'+(parent?'Subcategory of '+esc(parent.name):'Category')+'</small></span></div><span class="budget-row-track"><i style="width:'+(limit?Math.min(100,amount/limit*100):0)+'%;background:'+esc(categoryColor)+'"></i></span><span class="budget-row-number">Budgeted '+(limit?money(limit):'—')+' · Spent '+money(amount)+' · Remaining '+(limit?money(remaining):'—')+'</span><label class="budget-limit-control"><span>Original</span><input type="number" inputmode="decimal" min="0" step="any" data-budget-category="'+esc(c.id)+'" value="'+(original?esc(original):'')+'" placeholder="No limit" aria-label="'+esc(c.name)+' original monthly limit"></label></div>'}).join('')||'<div class="empty-state">Add an expense category to set monthly limits.</div>';
     renderBudgetMoves(p,key);
   }
   function budgetMoveFormMarkup(p,key,editing){
@@ -1157,17 +1164,52 @@
     $('#debtOverview').innerHTML='<article class="debt-hero"><small>Coming back to you</small><strong>'+money(owed)+'</strong><small>Across '+ds.filter(d=>d.direction==='owed_to_me').length+' balances</small></article><article class="debt-hero"><small>To pay back</small><strong>'+money(owing)+'</strong><small>Across '+ds.filter(d=>d.direction==='owed_by_me').length+' balances</small></article>';
     $('#debtsList').innerHTML=ds.map(d=>'<div class="debt-row"><span class="debt-avatar">'+esc(initials(d.name))+'</span><span><strong>'+esc(d.name)+'</strong><small>'+(d.direction==='owed_to_me'?'Owes you':'You owe')+(d.note?' · '+esc(d.note):'')+'</small></span><span class="debt-amount">'+money(d.amount)+'<small>Open balance</small></span><button class="debt-action" data-debt-action="'+d.id+'">Update</button></div>').join('')||'<div class="empty-state">No open balances.</div>';
   }
+  function renderReportBudgetAdjustments(p,monthKeys){
+    const host=$('#reportBudgetAdjustments'),periodLabel=$('#reportBudgetAdjustmentPeriod');if(!host||!periodLabel)return;
+    const keys=[...new Set(monthKeys||[])],latest=keys[keys.length-1]||keyMonth(new Date()),formatMonth=key=>dateLabel(key+'-01',{month:'long',year:'numeric'});
+    periodLabel.textContent=keys.length>1?'Last '+keys.length+' months · '+formatMonth(keys[0])+' – '+formatMonth(keys[keys.length-1]):'This month · '+formatMonth(latest);
+    const colorsByCategory=categoryReportColorMap(p);
+    const groups=keys.map(monthKey=>({monthKey,moves:activeBudgetMoves(p,monthKey)})).filter(group=>group.moves.length);
+    const groupMarkup=group=>{
+      const affected=new Set();group.moves.forEach(move=>{
+        affected.add(move.fromCategoryId);affected.add(move.toCategoryId);
+        const fromRoot=categoryRootId(p,move.fromCategoryId),toRoot=categoryRootId(p,move.toCategoryId);
+        if(fromRoot!==toRoot){affected.add(fromRoot);affected.add(toRoot)}
+      });
+      const rows=[...affected].map(id=>p.categories.find(item=>item.id===id)).filter(Boolean).map(item=>{
+        const hasParent=!!item.parentId&&p.categories.some(parent=>parent.id===item.parentId),isRoot=!hasParent;
+        const original=isRoot?categoryBaseBudgetTree(p,item.id,group.monthKey):categoryBudget(item,group.monthKey),adjusted=categoryEffectiveLimit(p,item,group.monthKey);
+        const flows=group.moves.reduce((result,move)=>{
+          const amount=Number(move.amount)||0,sourceRoot=categoryRootId(p,move.fromCategoryId),destinationRoot=categoryRootId(p,move.toCategoryId);
+          if(isRoot){if(sourceRoot!==destinationRoot){if(sourceRoot===item.id)result.sent+=amount;if(destinationRoot===item.id)result.received+=amount}}
+          else{if(move.fromCategoryId===item.id)result.sent+=amount;if(move.toCategoryId===item.id)result.received+=amount}
+          return result;
+        },{received:0,sent:0});
+        const categoryColor=colorsByCategory.get(item.id)||item.color||'#7ca984',flowText=[flows.received?'← Received '+money(flows.received):'',flows.sent?'→ Sent '+money(flows.sent):''].filter(Boolean).join(' · ')||'No net movement';
+        return '<div class="budget-adjustment-category"><span class="budget-adjustment-name"><i style="background:'+esc(categoryColor)+'"></i><span><strong>'+esc(item.name)+'</strong><small>'+(hasParent?'Subcategory':'Category')+(item.archived?' · archived':'')+'</small></span></span><span class="budget-adjustment-value"><small>Original</small><strong>'+money(original)+'</strong></span><span class="budget-adjustment-value"><small>Adjusted</small><strong>'+money(adjusted)+'</strong></span><span class="budget-adjustment-flow">'+esc(flowText)+'</span></div>';
+      }).join('');
+      const paths=group.moves.map(move=>{
+        const from=p.categories.find(item=>item.id===move.fromCategoryId),to=p.categories.find(item=>item.id===move.toCategoryId);
+        return '<div class="budget-adjustment-path"><span>'+esc(from?.name||'Removed category')+' <b>→</b> '+esc(to?.name||'Removed category')+(move.comment?' <small>· '+esc(move.comment)+'</small>':'')+'</span><strong>'+money(move.amount)+'</strong></div>';
+      }).join('');
+      return '<section class="budget-adjustment-month"><div class="budget-adjustment-month-heading"><strong>'+esc(formatMonth(group.monthKey))+'</strong><span>'+group.moves.length+' active transfer'+(group.moves.length===1?'':'s')+'</span></div><div class="budget-adjustment-table">'+rows+'</div><div class="budget-adjustment-paths">'+paths+'</div></section>';
+    };
+    host.innerHTML=groups.map(groupMarkup).join('')||'<div class="budget-adjustment-empty">No active budget transfers in this reporting period.</div>';
+    const historyButton=$('#reportBudgetHistory');if(historyButton)historyButton.dataset.budgetHistoryMonth=latest;
+  }
   function renderReports(){
     const s=sums();$('#reportKpis').innerHTML='<div class="report-kpi"><small>Income this month</small><strong class="income-total">'+money(s.income)+'</strong></div><div class="report-kpi"><small>Expenses this month</small><strong>'+money(s.expense)+'</strong></div><div class="report-kpi"><small>Transfers this month</small><strong class="amount-transfer">'+money(s.transfer)+'</strong></div><div class="report-kpi"><small>Difference</small><strong class="income-total">'+money(s.income-s.expense)+'</strong></div>';
     const plannedTotals={income:0,expense:0,transfer:0},plannedRows=(profile()?.transactions||[]).filter(t=>t.date.slice(0,7)===keyMonth(month)&&isFuturePlanned(t));plannedRows.forEach(t=>{if(Object.prototype.hasOwnProperty.call(plannedTotals,t.type))plannedTotals[t.type]+=Number(t.amount||0)});const plannedParts=[['income','Income'],['expense','Expenses'],['transfer','Transfers']].filter(([type])=>plannedTotals[type]>0).map(([type,label])=>label+' '+money(plannedTotals[type]));$('#plannedReportSummary').hidden=!plannedRows.length;$('#plannedReportSummary').textContent=plannedRows.length?'Planned this month · '+plannedParts.join(' · ')+' · excluded from actual totals':'';
-    const rows=cats('expense').filter(c=>!c.parentId).map(c=>({c:c,n:spent(c.id)})).filter(x=>x.n).sort((a,b)=>b.n-a.n),sum=rows.reduce((n,x)=>n+x.n,0);let angle=0,stops=[];
-    rows.forEach(x=>{const a=angle;angle+=x.n/sum*100;stops.push(x.c.color+' '+a+'% '+angle+'%')});
-    $('#categoryChart').innerHTML=rows.length?'<div class="donut-wrap"><div class="donut-chart" style="background:conic-gradient('+stops.join(',')+')"><div class="donut-center">'+money(sum)+'<small>spent</small></div></div><div class="donut-legend">'+rows.slice(0,5).map(x=>'<div class="donut-legend-row"><span><i style="--legend:'+x.c.color+'"></i>'+esc(x.c.name)+'</span><strong>'+Math.round(x.n/sum*100)+'%</strong></div>').join('')+'</div></div>':'<div class="chart-empty">Add an expense to see your spending breakdown.</div>';
+    const reportColors=categoryReportColorMap(profile());
+    const rows=cats('expense').filter(c=>!c.parentId).map(c=>({c:c,n:spent(c.id),color:reportColors.get(c.id)||c.color||'#7ca984'})).filter(x=>x.n).sort((a,b)=>b.n-a.n),sum=rows.reduce((n,x)=>n+x.n,0);let angle=0,stops=[];
+    rows.forEach(x=>{const a=angle;angle+=x.n/sum*100;stops.push(x.color+' '+a+'% '+angle+'%')});
+    $('#categoryChart').innerHTML=rows.length?'<div class="donut-wrap"><div class="donut-chart" style="background:conic-gradient('+stops.join(',')+')"><div class="donut-center">'+money(sum)+'<small>spent</small></div></div><div class="donut-legend">'+rows.slice(0,5).map(x=>'<div class="donut-legend-row"><span><i style="--legend:'+x.color+'"></i>'+esc(x.c.name)+'</span><strong>'+Math.round(x.n/sum*100)+'%</strong></div>').join('')+'</div></div>':'<div class="chart-empty">Add an expense to see your spending breakdown.</div>';
     const count=$('#reportPeriod').value==='six'?6:1,periods=[];
-    const reportToday=new Date();for(let i=count-1;i>=0;i--){const d=new Date(reportToday.getFullYear(),reportToday.getMonth()-i,1),m=sums(d);periods.push({label:d.toLocaleDateString('en-US',{month:'short'}),income:m.income,expense:m.expense})}
+    const reportToday=new Date();for(let i=count-1;i>=0;i--){const d=new Date(reportToday.getFullYear(),reportToday.getMonth()-i,1),m=sums(d);periods.push({date:d,label:d.toLocaleDateString('en-US',{month:'short'}),income:m.income,expense:m.expense})}
     const max=Math.max(1,...periods.map(x=>Math.max(x.income,x.expense)));
     $('#lineChart').innerHTML='<div style="height:190px;display:grid;grid-template-columns:repeat('+periods.length+',1fr);gap:8px;padding:12px 4px 0;border-bottom:1px solid #eef0f1">'+periods.map(x=>'<div style="height:100%;display:grid;grid-template-rows:1fr auto;align-items:end;min-width:0"><div style="height:100%;display:flex;align-items:end;justify-content:center;gap:4px"><i title="Income '+money(x.income)+'" style="width:20%;height:'+Math.max(2,x.income/max*100)+'%;background:#81aa8b;border-radius:4px 4px 0 0"></i><i title="Spending '+money(x.expense)+'" style="width:20%;height:'+Math.max(2,x.expense/max*100)+'%;background:#d6a36c;border-radius:4px 4px 0 0"></i></div><small style="font-size:8px;color:#99a29b;text-align:center;padding:4px 0">'+x.label+'</small></div>').join('')+'</div>';
-    $('#reportCategoryDetails').innerHTML=cats('expense').filter(c=>!c.parentId).map(c=>{const limit=categoryEffectiveLimit(profile(),c,keyMonth(month)),amount=spent(c.id);return '<div class="detail-budget-row"><span class="category-info"><span class="category-icon" style="background:'+c.color+'20;color:'+c.color+'">'+esc(c.icon)+'</span><strong>'+esc(c.name)+'</strong></span><span class="detail-track"><i style="width:'+(limit?Math.min(100,amount/limit*100):0)+'%;--track:'+c.color+'"></i></span><span class="detail-number">'+money(amount)+(limit?' / '+money(limit):'')+'</span></div>'}).join('');
+    $('#reportCategoryDetails').innerHTML=cats('expense').filter(c=>!c.parentId).map(c=>{const categoryColor=reportColors.get(c.id)||c.color||'#7ca984',limit=categoryEffectiveLimit(profile(),c,keyMonth(month)),amount=spent(c.id);return '<div class="detail-budget-row"><span class="category-info"><span class="category-icon" style="background:'+categoryColor+'20;color:'+categoryColor+'">'+esc(c.icon)+'</span><strong>'+esc(c.name)+'</strong></span><span class="detail-track"><i style="width:'+(limit?Math.min(100,amount/limit*100):0)+'%;--track:'+categoryColor+'"></i></span><span class="detail-number">'+money(amount)+(limit?' / '+money(limit):'')+'</span></div>'}).join('');
+    renderReportBudgetAdjustments(profile(),periods.map(period=>keyMonth(period.date)));
   }
   function renderSettings(){
     $('#currencySetting').value=profile()?.currency||'KZT';$('#currencySetting').disabled=!profile();$('#themeLabel').textContent=state.theme==='dark'?'Dark':'Light';$('#themeSetting').classList.toggle('on',state.theme==='dark');
@@ -1200,9 +1242,47 @@
     const buttons=options.map(glyph=>{const info=iconDetails.get(glyph)||{label:'Current icon',terms:'saved current selection'},name=info.label+' '+info.terms;return '<button class="icon-option '+(icon===glyph?'selected':'')+'" type="button" data-icon="'+esc(glyph)+'" data-icon-terms="'+esc(name.toLowerCase())+'" aria-label="'+esc(info.label)+'" title="'+esc(info.label)+'" aria-pressed="'+(icon===glyph)+'">'+esc(glyph)+'</button>'}).join('');
     return '<div class="icon-picker"><input class="icon-search" type="search" data-icon-search placeholder="Search icons" aria-label="Search icons"><div class="icon-options" role="group" aria-label="Available icons">'+buttons+'</div><p class="icon-search-empty" hidden>No matching icons.</p></div>';
   }
-  const colors=['#7ca984','#d3a46f','#8670b4','#78a5bb','#d07e74','#91a9ce','#c594b2','#8b9b71'];
+  const colors=['#7ca984','#d3a46f','#8670b4','#78a5bb','#d07e74','#91a9ce','#c594b2','#8b9b71','#488e78','#bd7550','#617bb0','#c56b83','#9c8751','#6e9db0','#a8739d','#647d62','#cd9d42','#4f999a','#a45f59','#827da8'];
+  const reportFallbackColors=colors.slice();
+  function colorToHex(value){
+    if(typeof value!=='string'||!/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(value))return null;
+    return value.length===4?'#'+[...value.slice(1)].map(char=>char+char).join('').toLowerCase():value.toLowerCase();
+  }
+  function hslReportColor(hue){
+    const h=((hue%360)+360)%360/360,s=.55,l=.48,k=n=>(n+h*12)%12,a=s*Math.min(l,1-l),channel=n=>l-a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1)));
+    return '#'+[channel(0),channel(8),channel(4)].map(value=>Math.round(255*value).toString(16).padStart(2,'0')).join('');
+  }
+  function stableFallbackColor(id,used){
+    let hash=0;for(const char of String(id||''))hash=(hash*31+char.charCodeAt(0))>>>0;
+    for(let offset=0;offset<reportFallbackColors.length;offset++){
+      const candidate=reportFallbackColors[(hash+offset*7)%reportFallbackColors.length];
+      if(!used.has(candidate.toLowerCase()))return candidate;
+    }
+    for(let offset=0;offset<360;offset++){
+      const candidate=hslReportColor((hash+offset*137)%360);
+      if(!used.has(candidate.toLowerCase()))return candidate;
+    }
+    return '#607d8b';
+  }
+  function categoryReportColorMap(p){
+    const items=(p?.categories||[]).filter(c=>c.type==='expense'&&!c.archived),map=new Map(),roots=items.filter(c=>!c.parentId||!items.some(parent=>parent.id===c.parentId)).slice().sort((a,b)=>String(a.id).localeCompare(String(b.id))),usedRoots=new Set();
+    const choose=(item,used)=>{const preferred=colorToHex(item.color),color=preferred&&!used.has(preferred)?preferred:stableFallbackColor(item.id,used);used.add(color.toLowerCase());map.set(item.id,color);return color};
+    roots.forEach(root=>choose(root,usedRoots));
+    const depth=item=>{let value=0,parent=item.parentId,seen=new Set([item.id]);while(parent&&!seen.has(parent)){seen.add(parent);value++;parent=items.find(c=>c.id===parent)?.parentId||''}return value};
+    items.filter(item=>!map.has(item.id)).sort((a,b)=>depth(a)-depth(b)||String(a.id).localeCompare(String(b.id))).forEach(item=>{
+      const parentColor=map.get(item.parentId)||'#7ca984',used=new Set([parentColor.toLowerCase()]);
+      items.filter(sibling=>sibling.parentId===item.parentId&&map.has(sibling.id)).forEach(sibling=>used.add(map.get(sibling.id).toLowerCase()));choose(item,used);
+    });
+    return map;
+  }
+  function defaultCategoryColor(type,parentId=''){
+    if(type!=='expense')return colors[0];const p=profile(),used=new Set();
+    (p?.categories||[]).filter(item=>item.type==='expense'&&!item.archived&&(parentId?item.parentId===parentId:!item.parentId)).forEach(item=>{if(item.color)used.add(String(item.color).toLowerCase())});
+    if(parentId){const parent=cat(parentId);if(parent?.color)used.add(String(parent.color).toLowerCase())}
+    return colors.find(candidate=>!used.has(candidate.toLowerCase()))||stableFallbackColor(parentId||uid(),used);
+  }
   function categoryForm(type,id,parentId){
-    const old=id&&cat(id),selectedParent=old?old.parentId||'':parentId||'',excluded=id?descendantCategoryIds(profile(),id):new Set(),parentChoices=(profile()?.categories||[]).filter(c=>c.type===type&&c.id!==id&&!excluded.has(c.id));icon=old&&old.icon||iconSet[0];color=old&&old.color||colors[0];
+    const old=id&&cat(id),selectedParent=old?old.parentId||'':parentId||'',excluded=id?descendantCategoryIds(profile(),id):new Set(),parentChoices=(profile()?.categories||[]).filter(c=>c.type===type&&c.id!==id&&!excluded.has(c.id));icon=old&&old.icon||iconSet[0];color=old&&old.color||defaultCategoryColor(type,selectedParent);
     const parentOptions='<option value="" '+(!selectedParent?'selected':'')+'>None · top level</option>'+(selectedParent&&!parentChoices.some(c=>c.id===selectedParent)?'<option value="'+esc(selectedParent)+'" selected>Existing parent · unavailable</option>':'')+parentChoices.map(c=>'<option value="'+esc(c.id)+'" '+(selectedParent===c.id?'selected':'')+'>'+(c.parentId?'↳ ':'')+esc(c.name)+(c.archived?' · archived':'')+'</option>').join('');
     return '<form id="categoryForm" data-type="'+type+'" data-id="'+(id||'')+'"><div class="form-field"><label>Name</label><input name="name" required value="'+esc(old&&old.name||'')+'" placeholder="e.g. Family outings"></div><div class="form-field"><label>Subcategory of</label><select name="parentId">'+parentOptions+'</select></div><div class="form-field"><label>Icon</label>'+iconPickerMarkup(icon)+'</div><div class="form-field"><label>Color</label><div class="color-options">'+colors.map(c=>'<button class="color-option '+(color===c?'selected':'')+'" type="button" style="background:'+c+'" data-color="'+c+'"></button>').join('')+'</div></div>'+(type==='expense'?'<div class="form-field"><label>Default monthly limit · optional</label><input type="number" name="budget" min="0" value="'+(old&&old.budget||'')+'" placeholder="No limit"><small>Used for months without a saved monthly limit.</small></div>':'')+'<div class="modal-actions">'+(old?'<button type="button" class="button button-outline" data-archive-category="'+id+'">'+(old.archived?'Restore category':'Archive category')+'</button>':'<button type="button" class="button button-outline" data-cancel>Cancel</button>')+'<button class="button button-primary">'+(old?'Save changes':'Add category')+'</button></div></form>';
   }
@@ -1299,6 +1379,7 @@
     const saveSubcategory=e.target.closest('[data-subcategory-save]');if(saveSubcategory){addSubcategoryFromPicker(saveSubcategory);return}
     const cancelSubcategory=e.target.closest('[data-subcategory-cancel]');if(cancelSubcategory){const editor=cancelSubcategory.closest('[data-subcategory-create]');if(editor){editor.hidden=true;const input=editor.querySelector('[data-subcategory-name]');if(input)input.value=''}return}
     const n=e.target.closest('[data-view]');if(n){setView(n.dataset.view);return}
+    const budgetHistory=e.target.closest('[data-budget-history-month]');if(budgetHistory){const key=budgetHistory.dataset.budgetHistoryMonth;if(/^\d{4}-(0[1-9]|1[0-2])$/.test(key))budgetMonth=key;budgetMoveEditing='';setReportSection('budgets');return}
     const reportTab=e.target.closest('[data-report-section]');if(reportTab){setReportSection(reportTab.dataset.reportSection);return}
     if(e.target.closest('#copyPreviousBudgets')){copyPreviousMonthBudgets();return}
     const editBudgetMove=e.target.closest('[data-edit-budget-move]');if(editBudgetMove){budgetMoveEditing=editBudgetMove.dataset.editBudgetMove;renderBudgets();$('#budgetMoveForm').scrollIntoView({behavior:'smooth',block:'center'});$('#budgetMoveAmount').focus();return}
@@ -1458,6 +1539,7 @@
   document.addEventListener('keydown',(e)=>{
     if(e.key==='Escape'){cancelMoneyGesture();closeModal();return}
     if($('#modalBackdrop').hidden||!$('#quickTransactionForm'))return;
+    if(editableKeyboardTarget(e.target)||e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return;
     if(/^\d$/.test(e.key)){updateQuickAmount('digit',e.key);e.preventDefault()}
     else if(e.key==='Backspace'){updateQuickAmount('backspace');e.preventDefault()}
     else if(e.key==='Delete'){updateQuickAmount('clear');e.preventDefault()}
