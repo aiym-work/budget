@@ -5,8 +5,15 @@
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c==='x'?r:(r&3|8)).toString(16)}));
   const today = new Date();
-  const date = (day) => today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(day || today.getDate()).padStart(2,'0');
-  const dateOffset = (months,day) => { const d=new Date(today.getFullYear(),today.getMonth()+months,day||1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+  const localDateKey = (d) => String(d.getFullYear()).padStart(4,'0') + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+  const date = () => localDateKey(new Date());
+  const dateOffset = (months,day) => { const now=new Date(),d=new Date(now.getFullYear(),now.getMonth()+months,day||1); return localDateKey(d); };
+  let lastRenderedLocalDate=date(),dateRolloverTimer=null;
+  function refreshAtLocalDateChange(){const current=date();if(current!==lastRenderedLocalDate){lastRenderedLocalDate=current;render()}clearTimeout(dateRolloverTimer);const now=new Date(),next=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);next.setHours(0,0,2,0);dateRolloverTimer=setTimeout(refreshAtLocalDateChange,Math.max(1000,next-now))}
+  function parseDateKey(key){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key||''));if(!m)return null;const d=new Date(0);d.setHours(12,0,0,0);d.setFullYear(Number(m[1]),Number(m[2])-1,Number(m[3]));return d.getFullYear()===Number(m[1])&&d.getMonth()===Number(m[2])-1&&d.getDate()===Number(m[3])?d:null}
+  function dateLabel(key,options){const d=parseDateKey(key);return d?d.toLocaleDateString(undefined,options||{weekday:'short',month:'short',day:'numeric',year:'numeric'}):String(key||'')}
+  function isFuturePlanned(t){return !!(t&&t.planned===true&&t.date>date())}
+  function isActualTransaction(t){return !isFuturePlanned(t)}
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const DEMO_CLEANUP_DONE_KEY='tally-demo-cleanup-v1';
   const OUTBOX_PREFIX=KEY+'-outbox-v1-';
@@ -21,7 +28,7 @@
     state=starter();
   }
   let view='overview', reportSection='overview', month=new Date(today.getFullYear(),today.getMonth(),1), color='#7ca984', icon='✦', toastTimer;
-  let detailSelection=null, detailFrom='', detailTo='', pendingDelete=null;
+  let detailSelection=null, detailFrom='', detailTo='', pendingDelete=null, datePickerState=null;
   let moneyGesture=null, suppressDraggedClick=false, suppressClickTimer=null, categoryArrangeMode=false;
   let supabaseClient=null, cloudUser=null, syncTimer=null, syncing=false, syncAgain=false, cloudChannel=null;
   let householdId=null, householdRevision=0, householdMembers=[], memberDisplayName='', syncBaseProfiles=null, syncPaused=false;
@@ -57,13 +64,18 @@
   const cat=(id)=>(profile()?.categories||[]).find(c=>c.id===id);
   const wallet=(id)=>(profile()?.wallets||[]).find(w=>w.id===id);
   const keyMonth=(d)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
-  const transactions=(d)=>(profile()?.transactions||[]).filter(t=>t.date.slice(0,7)===keyMonth(d||month));
+  const transactions=(d)=>(profile()?.transactions||[]).filter(t=>t.date.slice(0,7)===keyMonth(d||month)&&isActualTransaction(t));
   const sums=(d)=>transactions(d).reduce((a,t)=>{if(t.type==='income')a.income+=Number(t.amount||0);if(t.type==='expense')a.expense+=Number(t.amount||0);if(t.type==='transfer')a.transfer+=Number(t.amount||0);return a},{income:0,expense:0,transfer:0});
-  const totalWallets=()=>(profile()?.wallets||[]).reduce((n,w)=>n+Number(w.balance||0),0);
+  function walletTransactionEffect(t,walletId){const amount=Number(t.amount||0);if(t.type==='transfer'&&t.transferKind==='income-allocation')return t.walletId===walletId?amount:0;if(t.type==='transfer')return (t.walletId===walletId?-amount:0)+(t.toWalletId===walletId?amount:0);if(t.type==='income')return t.walletId===walletId?amount:0;if(t.type==='expense')return t.walletId===walletId?-amount:0;return 0}
+  function walletPendingEffect(p,walletId){return (p?.transactions||[]).reduce((n,t)=>!t||t.balanceEffectsApplied!==false||!isActualTransaction(t)?n:n+walletTransactionEffect(t,walletId),0)}
+  function effectiveWalletBalance(p,w){return Number(w?.balance||0)+walletPendingEffect(p,w?.id)}
+  function walletBalance(w){return effectiveWalletBalance(profile(),w)}
+  const totalWallets=()=>(profile()?.wallets||[]).reduce((n,w)=>n+walletBalance(w),0);
   const spent=(id)=>transactions().filter(t=>t.type==='expense'&&t.categoryId===id).reduce((n,t)=>n+t.amount,0);
   function sourceId(t){return t&&t.incomeSourceId||t&&t.categoryId||''}
   function directIncomeBalance(p,id){
     return (p?.transactions||[]).reduce((balance,t)=>{
+      if(isFuturePlanned(t))return balance;
       if(t.type==='income'&&t.incomeSourceEffect==='receipt'&&sourceId(t)===id)return balance+Number(t.amount||0);
       if(t.type==='transfer'&&t.transferKind==='income-allocation')return balance-(t.sourceBalanceEffects||[]).filter(effect=>effect.categoryId===id).reduce((sum,effect)=>sum+Number(effect.amount||0),0);
       return balance;
@@ -159,7 +171,13 @@
       }
       throw new Error('Two devices changed the same item.');
     }
-    return merge(base,local,remote,'profiles');
+    const merged=merge(base,local,remote,'profiles');
+    for(const bp of base||[]){const lp=(local||[]).find(p=>p.id===bp.id),rp=(remote||[]).find(p=>p.id===bp.id),mp=merged.find(p=>p.id===bp.id);if(!lp||!rp||!mp)continue;
+      for(const original of bp.transactions||[]){if(original.balanceEffectsApplied===false)continue;const left=lp.transactions?.find(t=>t.id===original.id),right=rp.transactions?.find(t=>t.id===original.id);if(!left||!right||left.balanceEffectsApplied!==false||right.balanceEffectsApplied!==false||!isFuturePlanned(left)||!isFuturePlanned(right)||canonical(cleanTx(left))!==canonical(cleanTx(right)))continue;
+        (mp.wallets||[]).forEach(w=>{w.balance=Number(w.balance||0)+walletTransactionEffect(original,w.id)});
+      }
+    }
+    return merged;
   }
   async function syncToCloud(){
     if(!supabaseClient||!cloudUser||!householdId||syncPaused)return false;
@@ -336,28 +354,28 @@
     let profiles=state.profiles.slice();if(!householdId||scope==='local')profiles=profile()?[profile()]:[];
     const records=profiles.flatMap(p=>(p.transactions||[]).map(t=>({p,t}))).filter(x=>(entire||x.t.date>=from&&x.t.date<=to)&&(scope==='household'||scope==='local'||x.t.authorId===scope));
     if(entire){const dates=records.map(x=>x.t.date).filter(Boolean).sort();from=dates[0]||'all';to=dates[dates.length-1]||'history'}
-    const rows=[['date','type','flow','description','profile','category','account','to_account','currency','amount','author','created_at']];
-    records.sort((a,b)=>a.t.date.localeCompare(b.t.date)).forEach(({p,t})=>rows.push([t.date,t.type,t.incomeSourceEffect==='receipt'?'income-receipt':t.transferKind==='income-allocation'?'income-allocation':t.type==='transfer'?'account-transfer':t.type,t.name||'',p.name||'',(p.categories||[]).find(c=>c.id===t.categoryId)?.name||t.categoryName||'',(p.wallets||[]).find(w=>w.id===t.walletId)?.name||t.walletName||'',(p.wallets||[]).find(w=>w.id===t.toWalletId)?.name||t.toWalletName||'',p.currency||'KZT',t.amount,t.authorName||'',t.createdAt||'']));
-    const totals=new Map();records.forEach(({p,t})=>{const cur=p.currency||'KZT',v=totals.get(cur)||{income:0,expenses:0,transfers:0};if(t.type==='income')v.income+=Number(t.amount||0);if(t.type==='expense')v.expenses+=Number(t.amount||0);if(t.type==='transfer')v.transfers+=Number(t.amount||0);totals.set(cur,v)});
+    const rows=[['date','type','flow','status','description','profile','category','account','to_account','currency','amount','author','created_at']];
+    records.sort((a,b)=>a.t.date.localeCompare(b.t.date)).forEach(({p,t})=>rows.push([t.date,t.type,t.incomeSourceEffect==='receipt'?'income-receipt':t.transferKind==='income-allocation'?'income-allocation':t.type==='transfer'?'account-transfer':t.type,isFuturePlanned(t)?'Planned':'Actual',t.name||'',p.name||'',(p.categories||[]).find(c=>c.id===t.categoryId)?.name||t.categoryName||'',(p.wallets||[]).find(w=>w.id===t.walletId)?.name||t.walletName||'',(p.wallets||[]).find(w=>w.id===t.toWalletId)?.name||t.toWalletName||'',p.currency||'KZT',t.amount,t.authorName||'',t.createdAt||'']));
+    const totals=new Map();records.forEach(({p,t})=>{const cur=p.currency||'KZT',v=totals.get(cur)||{income:0,expenses:0,transfers:0,plannedIncome:0,plannedExpenses:0,plannedTransfers:0};const key=isFuturePlanned(t)?t.type==='income'?'plannedIncome':t.type==='expense'?'plannedExpenses':'plannedTransfers':t.type==='income'?'income':t.type==='expense'?'expenses':'transfers';if(t.type==='income'||t.type==='expense'||t.type==='transfer')v[key]+=Number(t.amount||0);totals.set(cur,v)});
     const scopeName=scope==='household'?'Combined household':scope==='local'?'Current profile':householdMembers.find(m=>m.userId===scope)?.displayName||'Member';
-    const summary=[['period',entire?'Entire history':from+' to '+to],['scope',scopeName],...Array.from(totals,([cur,v])=>[['income · '+cur,v.income],['expenses · '+cur,v.expenses],['transfers · '+cur,v.transfers],['net · '+cur,v.income-v.expenses]]).flat(),['transactions',records.length]];
+    const summary=[['period',entire?'Entire history':from+' to '+to],['scope',scopeName],...Array.from(totals,([cur,v])=>[['income · '+cur,v.income],['expenses · '+cur,v.expenses],['transfers · '+cur,v.transfers],['net · '+cur,v.income-v.expenses],['planned income · '+cur,v.plannedIncome],['planned expenses · '+cur,v.plannedExpenses],['planned transfers · '+cur,v.plannedTransfers]]).flat(),['transactions',records.length]];
     if(format==='excel'){
       if(!window.ExcelJS)throw new Error('The Excel workbook library did not load.');
       const workbook=new ExcelJS.Workbook();workbook.creator='Tally';workbook.created=new Date();workbook.modified=new Date();
       const addSheet=(name,headers,body)=>{const sheet=workbook.addWorksheet(name);sheet.addRow(headers);body.forEach(row=>sheet.addRow(row));sheet.views=[{state:'frozen',ySplit:1}];sheet.autoFilter={from:{row:1,column:1},to:{row:1,column:Math.max(1,headers.length)}};sheet.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};sheet.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF367455'}};sheet.columns=headers.map((h,i)=>({width:Math.min(34,Math.max(12,String(h).length+3,...body.slice(0,80).map(r=>String(r[i]??'').length+2)))}));return sheet};
       const names=(p,id)=>p.categories?.find(c=>c.id===id)?.name||'',walletName=(p,id)=>p.wallets?.find(w=>w.id===id)?.name||'';
       const selectedTransactions=records.map(({p,t})=>({p,t}));
-      addSheet('Transactions',['Date','Type','Flow','Description','Profile','Category','Account','To account','Currency','Amount','Author','Created at','Last edited by','Last edited at'],selectedTransactions.map(({p,t})=>[t.date,t.type,t.incomeSourceEffect==='receipt'?'income receipt':t.transferKind==='income-allocation'?'income allocation':t.type==='transfer'?'account transfer':t.type,t.name||'',p.name||'',names(p,t.categoryId)||t.categoryName||'',walletName(p,t.walletId)||t.walletName||'',walletName(p,t.toWalletId)||t.toWalletName||'',p.currency||'KZT',Number(t.amount||0),t.authorName||'',t.createdAt||'',t.updatedByName||'',t.updatedAt||'']));
-      addSheet('Accounts',['Profile','Account','Icon','Color','Balance','Currency','Archived'],profiles.flatMap(p=>(p.wallets||[]).map(w=>[p.name||'',w.name||'',w.icon||'',w.color||'',Number(w.balance||0),p.currency||'KZT',!!w.archived])));
+      addSheet('Transactions',['Date','Type','Flow','Status','Description','Profile','Category','Account','To account','Currency','Amount','Author','Created at','Last edited by','Last edited at'],selectedTransactions.map(({p,t})=>[t.date,t.type,t.incomeSourceEffect==='receipt'?'income receipt':t.transferKind==='income-allocation'?'income allocation':t.type==='transfer'?'account transfer':t.type,isFuturePlanned(t)?'Planned':'Actual',t.name||'',p.name||'',names(p,t.categoryId)||t.categoryName||'',walletName(p,t.walletId)||t.walletName||'',walletName(p,t.toWalletId)||t.toWalletName||'',p.currency||'KZT',Number(t.amount||0),t.authorName||'',t.createdAt||'',t.updatedByName||'',t.updatedAt||'']));
+      addSheet('Accounts',['Profile','Account','Icon','Color','Balance','Currency','Archived'],profiles.flatMap(p=>(p.wallets||[]).map(w=>[p.name||'',w.name||'',w.icon||'',w.color||'',effectiveWalletBalance(p,w),p.currency||'KZT',!!w.archived])));
       addSheet('Categories',['Profile','Category','Type','Parent','Icon','Color','Monthly budget','Archived'],profiles.flatMap(p=>(p.categories||[]).map(c=>[p.name||'',c.name||'',c.type||'',names(p,c.parentId)||'',c.icon||'',c.color||'',Number(c.budget||0),!!c.archived])));
-      addSheet('Income',['Date','Description','Profile','Income source','Account','Currency','Amount','Author'],selectedTransactions.filter(({t})=>t.type==='income').map(({p,t})=>[t.date,t.name||'',p.name||'',names(p,t.categoryId)||t.categoryName||'',walletName(p,t.walletId)||t.walletName||'',p.currency||'KZT',Number(t.amount||0),t.authorName||'']));
-      addSheet('Expenses',['Date','Description','Profile','Category','Account','Currency','Amount','Author'],selectedTransactions.filter(({t})=>t.type==='expense').map(({p,t})=>[t.date,t.name||'',p.name||'',names(p,t.categoryId)||t.categoryName||'',walletName(p,t.walletId)||t.walletName||'',p.currency||'KZT',Number(t.amount||0),t.authorName||'']));
+      addSheet('Income',['Date','Status','Description','Profile','Income source','Account','Currency','Amount','Author'],selectedTransactions.filter(({t})=>t.type==='income').map(({p,t})=>[t.date,isFuturePlanned(t)?'Planned':'Actual',t.name||'',p.name||'',names(p,t.categoryId)||t.categoryName||'',walletName(p,t.walletId)||t.walletName||'',p.currency||'KZT',Number(t.amount||0),t.authorName||'']));
+      addSheet('Expenses',['Date','Status','Description','Profile','Category','Account','Currency','Amount','Author'],selectedTransactions.filter(({t})=>t.type==='expense').map(({p,t})=>[t.date,isFuturePlanned(t)?'Planned':'Actual',t.name||'',p.name||'',names(p,t.categoryId)||t.categoryName||'',walletName(p,t.walletId)||t.walletName||'',p.currency||'KZT',Number(t.amount||0),t.authorName||'']));
       addSheet('Budgets',['Profile','Category','Currency','Monthly limit','Archived'],profiles.flatMap(p=>(p.categories||[]).filter(c=>Number(c.budget)>0).map(c=>[p.name||'',c.name||'',p.currency||'KZT',Number(c.budget),!!c.archived])));
       addSheet('Debts',['Profile','Name','Direction','Remaining amount','Note'],profiles.flatMap(p=>(p.debts||[]).map(d=>[p.name||'',d.name||'',d.direction||'',Number(d.amount||0),d.note||''])));
       const recoverableTrash=profiles.flatMap(p=>trashFor(p).filter(entry=>new Date(entry.purgeAt).getTime()>Date.now()&&(scope==='household'||scope==='local'||entry.deletedById===scope)).map(entry=>({p,entry})));
       addSheet('Deleted items',['Type','Profile','Deleted item','Related records','Affected transactions','Deleted at','Deleted by','Recoverable until','Deleted record contents'],recoverableTrash.map(({p,entry})=>[entry.kind||'',p.name||'',spreadsheetSafe(entry.label||''),(entry.items||[]).map(x=>(x.kind||'')+': '+(x.item?.name||x.item?.categoryName||x.item?.date||'Transaction')).join('; '),Number(entry.affectedTransactions||0),entry.deletedAt||'',entry.deletedByName||'',entry.purgeAt||'',JSON.stringify(entry.items||[])]));
-      const months=new Map();selectedTransactions.forEach(({p,t})=>{if(!t.date)return;const key=(p.id||p.name)+'|'+p.currency+'|'+t.date.slice(0,7),row=months.get(key)||{profile:p.name||'',currency:p.currency||'KZT',month:t.date.slice(0,7),income:0,expenses:0,transfers:0,count:0};if(t.type==='income')row.income+=Number(t.amount||0);if(t.type==='expense')row.expenses+=Number(t.amount||0);if(t.type==='transfer')row.transfers+=Number(t.amount||0);row.count++;months.set(key,row)});
-      addSheet('Monthly Statistics',['Profile','Currency','Month','Income','Expenses','Net','Transfers','Transactions'],Array.from(months.values()).sort((a,b)=>a.month.localeCompare(b.month)).map(m=>[m.profile,m.currency,m.month,m.income,m.expenses,m.income-m.expenses,m.transfers,m.count]));
+      const months=new Map();selectedTransactions.forEach(({p,t})=>{if(!t.date)return;const key=(p.id||p.name)+'|'+p.currency+'|'+t.date.slice(0,7),row=months.get(key)||{profile:p.name||'',currency:p.currency||'KZT',month:t.date.slice(0,7),income:0,expenses:0,transfers:0,plannedIncome:0,plannedExpenses:0,plannedTransfers:0,count:0};const planned=isFuturePlanned(t),field=planned?t.type==='income'?'plannedIncome':t.type==='expense'?'plannedExpenses':'plannedTransfers':t.type==='income'?'income':t.type==='expense'?'expenses':'transfers';if(['income','expense','transfer'].includes(t.type))row[field]+=Number(t.amount||0);row.count++;months.set(key,row)});
+      addSheet('Monthly Statistics',['Profile','Currency','Month','Income','Expenses','Net','Transfers','Transactions','Planned Income','Planned Expenses','Planned Transfers'],Array.from(months.values()).sort((a,b)=>a.month.localeCompare(b.month)).map(m=>[m.profile,m.currency,m.month,m.income,m.expenses,m.income-m.expenses,m.transfers,m.count,m.plannedIncome,m.plannedExpenses,m.plannedTransfers]));
       const buffer=await workbook.xlsx.writeBuffer();dataDownload('tally-statistics-'+(entire?'all-history':from+'-to-'+to)+'.xlsx',buffer,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     }else{const csv=[...summary,...rows].map(r=>r.map(v=>'"'+String(spreadsheetSafe(v)).replace(/"/g,'""')+'"').join(',')).join('\r\n');dataDownload('tally-statistics-'+from+'-to-'+to+'.csv','\ufeff'+csv,'text/csv;charset=utf-8')}
     closeModal();toast(format==='excel'?'Excel workbook downloaded':'CSV downloaded');
@@ -419,7 +437,8 @@
     const meta=allocation?(t.categoryName||c&&c.name||'Income source')+' → '+(t.walletName||w&&w.name||'Account')+' · '+t.date:t.type==='transfer'?(t.walletName||w&&w.name||'Wallet')+' → '+(t.toWalletName||wallet(t.toWalletId)&&wallet(t.toWalletId).name||'Wallet')+' · '+t.date:t.type==='income'&&!t.walletId?(t.categoryName||c&&c.name||'Income source')+' · '+t.date:(t.categoryName||c&&c.name||'Uncategorized')+' · '+(t.walletName||w&&w.name||'Wallet')+' · '+t.date;
     const sign=t.type==='income'?'+':t.type==='expense'?'−':'';
     const audit=t.authorName?'<small class="transaction-audit">By '+esc(t.authorName)+' · '+esc(new Date(t.createdAt||t.date).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}))+(t.updatedByName&&t.updatedBy&&t.updatedBy!==t.authorId?' · edited by '+esc(t.updatedByName):'')+'</small>':'';
-    return '<div class="transaction-row '+(t.archived?'transaction-archived':'')+'" data-transaction-row="'+esc(t.id)+'"><span class="transaction-icon">'+esc(t.categoryIcon||c&&c.icon||'⇄')+'</span><span class="transaction-copy"><strong>'+esc(label)+(t.archived?'<span class="archived-tag">Archived</span>':'')+'</strong><small>'+esc(meta)+'</small>'+audit+'</span><span class="transaction-amount '+(t.type==='income'?'amount-income':t.type==='transfer'?'amount-transfer':'amount-expense')+'">'+sign+money(t.amount)+'</span><span class="transaction-controls">'+(t.archived?'<button class="transaction-restore" type="button" data-restore-transaction="'+esc(t.id)+'" aria-label="Restore transaction">↶</button>':'<button class="transaction-trash" type="button" data-delete-transaction="'+esc(t.id)+'" aria-label="Delete transaction" title="Delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></svg></button>')+'</span></div>';
+    const planned=isFuturePlanned(t)?'<span class="planned-badge">Planned</span>':'';
+    return '<div class="transaction-row '+(t.archived?'transaction-archived':'')+(isFuturePlanned(t)?' transaction-planned':'')+'" data-transaction-row="'+esc(t.id)+'"><span class="transaction-icon">'+esc(t.categoryIcon||c&&c.icon||'⇄')+'</span><span class="transaction-copy"><strong>'+esc(label)+(t.archived?'<span class="archived-tag">Archived</span>':'')+planned+'</strong><small>'+esc(meta)+'</small>'+audit+'</span><span class="transaction-amount '+(t.type==='income'?'amount-income':t.type==='transfer'?'amount-transfer':'amount-expense')+'">'+sign+money(t.amount)+'</span><span class="transaction-controls"><button class="transaction-date-edit" type="button" data-edit-transaction-date="'+esc(t.id)+'" aria-label="Change transaction date" title="Change date"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v3m10-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13H4V6a1 1 0 0 1 1-1zm3 8h3v3H8z"/></svg></button>'+(t.archived?'<button class="transaction-restore" type="button" data-restore-transaction="'+esc(t.id)+'" aria-label="Restore transaction">↶</button>':'<button class="transaction-trash" type="button" data-delete-transaction="'+esc(t.id)+'" aria-label="Delete transaction" title="Delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></svg></button>')+'</span></div>';
   }
   function render(){
     const p=profile(), s=sums(), lastDay=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
@@ -431,7 +450,7 @@
     $('#expenseColumnTotal').textContent=money(s.expense);
     $('#incomeCategories').innerHTML=cats('income').filter(c=>!c.parentId).map(categoryTile).join('')||'<p class="grid-empty">Add an income source</p>';
     $('#expenseCategories').innerHTML=cats('expense').filter(c=>!c.parentId).map(categoryTile).join('')||'<p class="grid-empty">Add an expense category</p>';
-    $('#walletList').innerHTML=(p?.wallets||[]).filter(w=>!w.archived).map(w=>'<button class="wallet-card" type="button" data-wallet-id="'+esc(w.id)+'" aria-label="'+esc(w.name)+', '+esc(money(w.balance))+'"><span class="wallet-icon" style="background:'+esc(w.color)+'">'+esc(w.icon)+'</span><span class="wallet-name">'+esc(w.name)+'</span><strong class="wallet-balance">'+money(w.balance)+'</strong></button>').join('')||'<p class="grid-empty">Add an account</p>';
+    $('#walletList').innerHTML=(p?.wallets||[]).filter(w=>!w.archived).map(w=>'<button class="wallet-card" type="button" data-wallet-id="'+esc(w.id)+'" aria-label="'+esc(w.name)+', '+esc(money(walletBalance(w)))+'"><span class="wallet-icon" style="background:'+esc(w.color)+'">'+esc(w.icon)+'</span><span class="wallet-name">'+esc(w.name)+'</span><strong class="wallet-balance">'+money(walletBalance(w))+'</strong></button>').join('')||'<p class="grid-empty">Add an account</p>';
     if(view==='item-details')renderItemDetails();
     if(view==='activity')renderActivity();
     if(view==='reports'){renderReports();renderBudgets();renderDebts();setReportPanels()}
@@ -517,31 +536,32 @@
     }
     const label=type==='income'?'Record income':type==='expense'?'Record expense':'Transfer money';
     const detail=(left&&left.name||'')+' → '+(right&&right.name||'');
-    const html='<form class="quick-transaction" id="quickTransactionForm" data-type="'+type+'" data-transfer-kind="'+transferKind+'" data-income-source-id="'+esc(incomeSourceId)+'" data-category-id="'+esc(categoryId)+'" data-wallet-id="'+esc(walletId)+'" data-to-wallet-id="'+esc(toWalletId)+'"><div class="quick-context"><div class="quick-context-icons"><span class="quick-context-icon">'+esc(left&&left.icon||'◉')+'</span><span class="quick-context-arrow">→</span><span class="quick-context-icon">'+esc(right&&right.icon||'◉')+'</span></div><span class="quick-context-copy"><strong>'+label+'</strong><small>'+esc(detail)+'</small></span></div><input type="hidden" name="amount" value=""><div class="quick-amount" aria-live="polite"><span class="quick-amount-currency">'+esc(currencyGlyph())+'</span><strong class="quick-amount-value" id="quickAmountValue">0</strong></div><div class="quick-keypad" role="group" aria-label="Amount keypad">'+['1','2','3','4','5','6','7','8','9'].map(n=>'<button type="button" class="quick-key" data-key-digit="'+n+'">'+n+'</button>').join('')+'<button type="button" class="quick-key utility" data-key-action="backspace" aria-label="Delete last digit">⌫</button><button type="button" class="quick-key" data-key-digit="0">0</button><button type="button" class="quick-key utility" data-key-action="clear">C</button></div><div class="quick-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="submit" class="button button-primary quick-confirm" disabled>Confirm</button></div></form>';
+    const html='<form class="quick-transaction" id="quickTransactionForm" data-type="'+type+'" data-transfer-kind="'+transferKind+'" data-income-source-id="'+esc(incomeSourceId)+'" data-category-id="'+esc(categoryId)+'" data-wallet-id="'+esc(walletId)+'" data-to-wallet-id="'+esc(toWalletId)+'"><div class="quick-context"><div class="quick-context-icons"><span class="quick-context-icon">'+esc(left&&left.icon||'◉')+'</span><span class="quick-context-arrow">→</span><span class="quick-context-icon">'+esc(right&&right.icon||'◉')+'</span></div><span class="quick-context-copy"><strong>'+label+'</strong><small>'+esc(detail)+'</small></span></div>'+dateFieldMarkup(date())+'<input type="hidden" name="amount" value=""><div class="quick-amount" aria-live="polite"><span class="quick-amount-currency">'+esc(currencyGlyph())+'</span><strong class="quick-amount-value" id="quickAmountValue">0</strong></div><div class="quick-keypad" role="group" aria-label="Amount keypad">'+['1','2','3','4','5','6','7','8','9'].map(n=>'<button type="button" class="quick-key" data-key-digit="'+n+'">'+n+'</button>').join('')+'<button type="button" class="quick-key utility" data-key-action="backspace" aria-label="Delete last digit">⌫</button><button type="button" class="quick-key" data-key-digit="0">0</button><button type="button" class="quick-key utility" data-key-action="clear">C</button></div><div class="quick-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="submit" class="button button-primary quick-confirm" disabled>Confirm</button></div></form>';
     openModal(label,html,false);
   }
   function saveTransactionEntry(entry){
     if(!profile()){openProfileForm();toast('Create a profile first');return false}
-    const amount=Number(entry.amount),w=wallet(entry.walletId);if(!(amount>0)||!Number.isFinite(amount)){toast('Enter an amount');return false;}
+    const amount=Number(entry.amount),w=wallet(entry.walletId);if(entry.date&&!parseDateKey(entry.date)){toast('Choose a valid date');return false}const transactionDate=entry.date||date();if(!(amount>0)||!Number.isFinite(amount)){toast('Enter an amount');return false;}
     const createdAt=new Date().toISOString(),authorName=memberDisplayName||cloudUser?.user_metadata?.full_name||'';
-    const p=profile(),t={id:uid(),date:entry.date||date(),type:entry.type,amount:amount,name:String(entry.name||'').trim(),createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};
+    const p=profile(),planned=transactionDate>date(),t={id:uid(),date:transactionDate,type:entry.type,amount:amount,name:String(entry.name||'').trim(),createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};
+    if(planned){t.planned=true;t.balanceEffectsApplied=false}
     if(entry.type==='income'){
       const category=cat(entry.categoryId);if(!category||category.type!=='income'||category.archived){toast('Choose an active income source');return false;}
       t.categoryId=category.id;t.incomeSourceId=category.id;t.incomeSourceEffect='receipt';t.categoryName=category.name;t.categoryIcon=category.icon;t.categoryColor=category.color;t.name=t.name||'Income received';
-      if(w){t.walletId=w.id;t.walletName=w.name;w.balance=Number(w.balance||0)+amount}
+      if(w){t.walletId=w.id;t.walletName=w.name;if(!planned)w.balance=Number(w.balance||0)+amount}
     }else if(entry.type==='expense'){
       if(!w){toast('Choose an account');return false;}
       const category=cat(entry.categoryId);if(!category||category.type!=='expense'){toast('Choose a matching category');return false;}
-      t.walletId=w.id;t.walletName=w.name;t.categoryId=category.id;t.categoryName=category.name;t.categoryIcon=category.icon;t.categoryColor=category.color;w.balance=Number(w.balance||0)-amount;
+      t.walletId=w.id;t.walletName=w.name;t.categoryId=category.id;t.categoryName=category.name;t.categoryIcon=category.icon;t.categoryColor=category.color;if(!planned)w.balance=Number(w.balance||0)-amount;
     }else if(entry.type==='transfer'&&entry.transferKind==='income-allocation'){
       if(!w){toast('Choose an account');return false;}
       const sourceCategory=cat(entry.incomeSourceId||entry.categoryId);if(!sourceCategory||sourceCategory.type!=='income'){toast('Choose an income source');return false;}
       const effects=sourceBalanceEffects(p,sourceCategory.id,amount);if(!effects){toast('Not enough unallocated income in this source');return false;}
-      t.transferKind='income-allocation';t.incomeSourceId=sourceCategory.id;t.sourceBalanceEffects=effects;t.categoryId=sourceCategory.id;t.categoryName=sourceCategory.name;t.categoryIcon=sourceCategory.icon;t.categoryColor=sourceCategory.color;t.walletId=w.id;t.walletName=w.name;t.name=t.name||'Income moved to account';w.balance=Number(w.balance||0)+amount;
+      t.transferKind='income-allocation';t.incomeSourceId=sourceCategory.id;t.sourceBalanceEffects=effects;t.categoryId=sourceCategory.id;t.categoryName=sourceCategory.name;t.categoryIcon=sourceCategory.icon;t.categoryColor=sourceCategory.color;t.walletId=w.id;t.walletName=w.name;t.name=t.name||'Income moved to account';if(!planned)w.balance=Number(w.balance||0)+amount;
     }else if(entry.type==='transfer'){
       if(!w){toast('Choose a source account');return false;}
       const destination=wallet(entry.toWalletId);if(!destination||destination.id===w.id){toast('Choose two different accounts');return false;}
-      t.walletId=w.id;t.walletName=w.name;t.toWalletId=destination.id;t.toWalletName=destination.name;t.name=t.name||'Account transfer';w.balance=Number(w.balance||0)-amount;destination.balance=Number(destination.balance||0)+amount;
+      t.walletId=w.id;t.walletName=w.name;t.toWalletId=destination.id;t.toWalletName=destination.name;t.name=t.name||'Account transfer';if(!planned){w.balance=Number(w.balance||0)-amount;destination.balance=Number(destination.balance||0)+amount}
     }else return false;
     p.transactions=p.transactions||[];p.transactions.push(t);save();closeModal();render();toast(entry.type==='transfer'?'Transfer recorded':entry.type==='income'?'Income received':'Expense recorded');return true;
   }
@@ -571,11 +591,12 @@
   }
   function walletManagerMarkup(){
     const p=profile(),items=p?.wallets||[],active=items.filter(w=>!w.archived),archived=items.filter(w=>w.archived);
-    return '<div class="manage-cats"><div class="manage-cats-tools"><p>'+(categoryArrangeMode?'Use arrows to change account order':'Reordering is available only in this mode.')+'</p><button type="button" class="button button-outline" data-toggle-wallet-arrange>'+(categoryArrangeMode?'Done':'Reorder')+'</button></div><button type="button" class="button button-outline" data-add-wallet>＋ Add account</button>'+active.map((w,index)=>'<div class="profile-row"><span class="category-icon" style="background:'+esc(w.color)+'">'+esc(w.icon)+'</span><strong>'+esc(w.name)+' · '+esc(money(w.balance))+'</strong>'+(categoryArrangeMode?'<span class="category-order-controls"><button type="button" data-move-wallet="'+w.id+'" data-direction="-1" '+(index===0?'disabled':'')+'>↑</button><span class="category-order-number">'+(index+1)+'</span><button type="button" data-move-wallet="'+w.id+'" data-direction="1" '+(index===active.length-1?'disabled':'')+'>↓</button></span>':'<button type="button" class="budget-edit-btn" data-edit-wallet="'+w.id+'">Edit</button><button type="button" class="budget-edit-btn" data-archive-wallet="'+w.id+'">Archive</button>')+'</div>').join('')+(archived.length?'<h3 class="archived-heading">ARCHIVED · HISTORY IS PRESERVED</h3>'+archived.map(w=>'<div class="profile-row archived-row"><span class="category-icon">'+esc(w.icon)+'</span><strong>'+esc(w.name)+' · '+esc(money(w.balance))+'</strong><button type="button" class="budget-edit-btn" data-edit-wallet="'+w.id+'">Edit</button><button type="button" class="budget-edit-btn" data-restore-wallet="'+w.id+'">Restore</button></div>').join(''):'')+'</div>';
+    return '<div class="manage-cats"><div class="manage-cats-tools"><p>'+(categoryArrangeMode?'Use arrows to change account order':'Reordering is available only in this mode.')+'</p><button type="button" class="button button-outline" data-toggle-wallet-arrange>'+(categoryArrangeMode?'Done':'Reorder')+'</button></div><button type="button" class="button button-outline" data-add-wallet>＋ Add account</button>'+active.map((w,index)=>'<div class="profile-row"><span class="category-icon" style="background:'+esc(w.color)+'">'+esc(w.icon)+'</span><strong>'+esc(w.name)+' · '+esc(money(walletBalance(w)))+'</strong>'+(categoryArrangeMode?'<span class="category-order-controls"><button type="button" data-move-wallet="'+w.id+'" data-direction="-1" '+(index===0?'disabled':'')+'>↑</button><span class="category-order-number">'+(index+1)+'</span><button type="button" data-move-wallet="'+w.id+'" data-direction="1" '+(index===active.length-1?'disabled':'')+'>↓</button></span>':'<button type="button" class="budget-edit-btn" data-edit-wallet="'+w.id+'">Edit</button><button type="button" class="budget-edit-btn" data-archive-wallet="'+w.id+'">Archive</button>')+'</div>').join('')+(archived.length?'<h3 class="archived-heading">ARCHIVED · HISTORY IS PRESERVED</h3>'+archived.map(w=>'<div class="profile-row archived-row"><span class="category-icon">'+esc(w.icon)+'</span><strong>'+esc(w.name)+' · '+esc(money(walletBalance(w)))+'</strong><button type="button" class="budget-edit-btn" data-edit-wallet="'+w.id+'">Edit</button><button type="button" class="budget-edit-btn" data-restore-wallet="'+w.id+'">Restore</button></div>').join(''):'')+'</div>';
   }
   function moveWallet(id,direction){const p=profile(),list=(p?.wallets||[]).filter(w=>!w.archived),index=list.findIndex(w=>w.id===id),other=list[index+direction];if(!other)return;const a=p.wallets.findIndex(w=>w.id===id),b=p.wallets.findIndex(w=>w.id===other.id);[p.wallets[a],p.wallets[b]]=[p.wallets[b],p.wallets[a]];save();render();$('#modalBody').innerHTML=walletManagerMarkup()}
   function archiveWallet(id,restore){const p=profile(),w=wallet(id);if(!p||!w)return;w.archived=!restore;if(!restore)(p.transactions||[]).forEach(t=>{if(t.walletId===id)t.walletName=t.walletName||w.name;if(t.toWalletId===id)t.toWalletName=t.toWalletName||w.name});save();render();if(!$('#modalBackdrop').hidden)$('#modalBody').innerHTML=walletManagerMarkup()}
   function changeTransactionWalletBalances(p,t,direction){
+    if(t?.balanceEffectsApplied===false)return;
     const amount=Number(t.amount||0),from=p.wallets?.find(w=>w.id===t.walletId),to=p.wallets?.find(w=>w.id===t.toWalletId);
     if(t.type==='transfer'&&t.transferKind==='income-allocation'){if(from)from.balance=Number(from.balance||0)+direction*amount;return}
     if(t.type==='transfer'){if(from)from.balance=Number(from.balance||0)-direction*amount;if(to)to.balance=Number(to.balance||0)+direction*amount;return}
@@ -696,17 +717,65 @@
     deleteButton.hidden=!editable;if(editable){deleteButton.dataset.deleteKind=editable.kind;deleteButton.dataset.deleteId=editable.id}
     const first=$('input:not([type=hidden]),select', $('#modalBody'));if(first)first.focus();
   }
-  function closeModal(){ $('#modalBackdrop').hidden=true;document.body.style.overflow='';categoryArrangeMode=false;$('#modalTrash').hidden=true; }
+  function closeModal(){ closeDatePicker(false);$('#modalBackdrop').hidden=true;document.body.style.overflow='';categoryArrangeMode=false;$('#modalTrash').hidden=true; }
   function optCats(type,selected){
     return cats(type).map(c=>'<option value="'+esc(c.id)+'" '+(selected===c.id?'selected':'')+'>'+esc(c.name)+'</option>').join('');
   }
   function optWallets(selected){
-    return (profile()?.wallets||[]).filter(w=>!w.archived).map(w=>'<option value="'+esc(w.id)+'" '+(selected===w.id?'selected':'')+'>'+esc(w.name)+' · '+money(w.balance)+'</option>').join('');
+    return (profile()?.wallets||[]).filter(w=>!w.archived).map(w=>'<option value="'+esc(w.id)+'" '+(selected===w.id?'selected':'')+'>'+esc(w.name)+' · '+money(walletBalance(w))+'</option>').join('');
+  }
+  function recentDateKeys(){const d=new Date(),keys=[];for(let offset=4;offset>=0;offset--){const item=new Date(d.getFullYear(),d.getMonth(),d.getDate()-offset);keys.push(localDateKey(item))}return keys}
+  function dateFieldMarkup(value){
+    const selected=parseDateKey(value)?value:date(),todayKey=date();
+    const quick=recentDateKeys().map(key=>{const d=parseDateKey(key),delta=Math.round((new Date(todayKey+'T12:00:00')-new Date(key+'T12:00:00'))/86400000),short=delta===0?'Today':delta===1?'Yesterday':d.toLocaleDateString(undefined,{weekday:'short'});return '<button type="button" class="recent-date '+(key===selected?'selected':'')+'" data-quick-date="'+key+'" aria-label="'+esc(dateLabel(key))+'"><strong>'+d.getDate()+'</strong><span>'+esc(d.toLocaleDateString(undefined,{month:'short'}))+'</span><small>'+esc(short)+'</small></button>'}).join('');
+    return '<div class="transaction-date-field"><div class="date-field-heading"><label>Date</label><span class="date-field-hint" data-date-hint>'+ (selected>todayKey?'Planned':selected===todayKey?'Today':'Selected date')+'</span></div><input class="date-value" type="hidden" name="date" value="'+selected+'"><div class="recent-date-picks">'+quick+'</div><button type="button" class="date-picker-trigger" data-open-date-picker><span class="date-selected-label">'+esc(dateLabel(selected))+'</span><span>Select date　›</span></button></div>';
+  }
+  function syncDateField(input,value){
+    if(!input)return;const parsed=parseDateKey(value);if(!parsed)return;input.value=value;
+    const field=input.closest('.transaction-date-field');if(!field)return;
+    const selected=field.querySelector('.date-selected-label');if(selected)selected.textContent=dateLabel(value);
+    const hint=field.querySelector('[data-date-hint]');if(hint)hint.textContent=value>date()?'Planned':value===date()?'Today':'Selected date';
+    field.querySelectorAll('[data-quick-date]').forEach(button=>button.classList.toggle('selected',button.dataset.quickDate===value));
+  }
+  function makeCalendarDate(year,monthIndex,day){const d=new Date(0);d.setHours(12,0,0,0);d.setFullYear(year,monthIndex,day);return d}
+  function renderDateCalendar(){
+    if(!datePickerState)return;const {layer,year,month,selected}=datePickerState,first=makeCalendarDate(year,month,1),dayCount=makeCalendarDate(year,month+1,0).getDate(),offset=first.getDay(),months=Array.from({length:12},(_,i)=>makeCalendarDate(2020,i,1).toLocaleDateString(undefined,{month:'long'}));
+    const cells=Array.from({length:Math.ceil((offset+dayCount)/7)*7},(_,i)=>{const day=i-offset+1;if(day<1||day>dayCount)return '<span class="calendar-day empty"></span>';const key=localDateKey(makeCalendarDate(year,month,day)),classes=['calendar-day',key===selected?'selected':'',key===date()?'today':''].filter(Boolean).join(' ');return '<button type="button" class="'+classes+'" data-calendar-date="'+key+'" aria-label="'+esc(dateLabel(key))+'">'+day+'</button>'}).join('');
+    layer.innerHTML='<div class="date-picker-scrim"><section class="date-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="datePickerTitle"><header class="date-picker-heading"><div><small id="datePickerTitle">Select date</small><strong>'+esc(dateLabel(selected))+'</strong></div><button class="date-picker-close" type="button" data-date-picker-close aria-label="Close">×</button></header><div class="calendar-navigation"><button type="button" data-calendar-step="-1" aria-label="Previous month">‹</button><select data-calendar-month aria-label="Month">'+months.map((name,index)=>'<option value="'+index+'" '+(index===month?'selected':'')+'>'+name+'</option>').join('')+'</select><input type="number" data-calendar-year aria-label="Year" min="1" max="9999" value="'+year+'"><button type="button" data-calendar-step="1" aria-label="Next month">›</button></div><div class="calendar-weekdays">'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day=>'<span>'+day+'</span>').join('')+'</div><div class="calendar-days">'+cells+'</div><footer class="date-picker-actions"><button class="button button-outline" type="button" data-calendar-today>Today</button><span></span><button class="button button-outline" type="button" data-date-picker-close>Cancel</button><button class="button button-primary" type="button" data-calendar-apply>Select</button></footer></section></div>';
+  }
+  function openDatePicker(input){
+    closeDatePicker(false);
+    const value=parseDateKey(input?.value)?input.value:date(),selected=parseDateKey(value),layer=document.createElement('div');layer.id='datePickerLayer';layer.className='date-picker-layer';datePickerState={input,layer,selected:value,year:selected.getFullYear(),month:selected.getMonth()};document.body.appendChild(layer);renderDateCalendar();
+  }
+  function closeDatePicker(apply){
+    if(!datePickerState)return;const state=datePickerState;if(apply&&state.input){syncDateField(state.input,state.selected);state.input.dispatchEvent(new Event('change',{bubbles:true}))}state.layer.remove();datePickerState=null;
+  }
+  document.addEventListener('click',e=>{
+    const quick=e.target.closest('[data-quick-date]');if(quick){const form=quick.closest('form'),input=form?.querySelector('[name="date"]');syncDateField(input,quick.dataset.quickDate);return}
+    const open=e.target.closest('[data-open-date-picker]');if(open){const input=open.closest('form')?.querySelector('[name="date"]');if(input)openDatePicker(input);return}
+    if(!datePickerState)return;
+    if(e.target===datePickerState.layer.querySelector('.date-picker-scrim')){closeDatePicker(false);return}
+    if(e.target.closest('[data-date-picker-close]')){closeDatePicker(false);return}
+    if(e.target.closest('[data-calendar-apply]')){closeDatePicker(true);return}
+    if(e.target.closest('[data-calendar-today]')){const now=new Date();datePickerState.selected=date();datePickerState.year=now.getFullYear();datePickerState.month=now.getMonth();renderDateCalendar();return}
+    const step=e.target.closest('[data-calendar-step]');if(step){const next=makeCalendarDate(datePickerState.year,datePickerState.month+Number(step.dataset.calendarStep),1);datePickerState.year=next.getFullYear();datePickerState.month=next.getMonth();renderDateCalendar();return}
+    const day=e.target.closest('[data-calendar-date]');if(day){datePickerState.selected=day.dataset.calendarDate;const selected=parseDateKey(datePickerState.selected);datePickerState.year=selected.getFullYear();datePickerState.month=selected.getMonth();renderDateCalendar()}
+  });
+  document.addEventListener('change',e=>{
+    if(!datePickerState)return;
+    const monthSelect=e.target.closest('[data-calendar-month]');if(monthSelect){datePickerState.month=Number(monthSelect.value);renderDateCalendar();return}
+    const yearInput=e.target.closest('[data-calendar-year]');if(yearInput){const year=Math.max(1,Math.min(9999,Number(yearInput.value)||datePickerState.year));datePickerState.year=year;renderDateCalendar()}
+  });
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&datePickerState){closeDatePicker(false);e.stopImmediatePropagation()}});
+  function openTransactionDateEditor(id){
+    const p=profile(),t=p?.transactions?.find(x=>x.id===id);if(!t)return;
+    const summary=(t.name||t.categoryName||'Transaction')+' · '+money(t.amount);
+    openModal('Change transaction date','<form id="transactionDateForm" data-id="'+esc(id)+'"><p class="date-edit-summary">'+esc(summary)+'</p>'+dateFieldMarkup(t.date)+'<div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary" type="submit">Save date</button></div></form>');
   }
   function transactionForm(type,categoryId,walletId){
     type=type||'expense';const transfer=type==='transfer';const cid=categoryId||cats(type)[0]&&cats(type)[0].id;
     const wallets=(profile()?.wallets||[]).filter(w=>!w.archived),from=walletId||wallets[0]?.id,to=wallets.find(w=>w.id!==from);
-    return '<form id="transactionForm"><div class="type-tabs">'+['expense','income','transfer'].map(t=>'<button type="button" class="type-tab '+(t===type?'active':'')+'" data-modal-type="'+t+'">'+(t==='transfer'?'Transfer':t[0].toUpperCase()+t.slice(1))+'</button>').join('')+'</div><div class="form-grid"><div class="form-field full"><label>Amount</label><input name="amount" type="number" min="1" step="1" placeholder="0" required></div>'+(transfer?'<div class="form-field"><label>From wallet</label><select name="walletId">'+optWallets(from)+'</select></div><div class="form-field"><label>To wallet</label><select name="toWalletId">'+optWallets(to&&to.id)+'</select></div>':'<div class="form-field '+(type==='income'?'full':'')+'"><label>'+(type==='income'?'Income source':'Category')+'</label><select name="categoryId">'+optCats(type,cid)+'</select>'+(type==='income'?'<small>Records income from this source in the selected period.</small>':'')+'</div>'+(type==='income'?'':'<div class="form-field"><label>Wallet</label><select name="walletId">'+optWallets(walletId)+'</select></div>'))+'<div class="form-field"><label>Date</label><input name="date" type="date" value="'+date()+'" required></div><div class="form-field"><label>What was it for?</label><input name="name" maxlength="50" placeholder="A little note"></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary" type="submit">Save transaction</button></div></form>';
+    return '<form id="transactionForm"><div class="type-tabs">'+['expense','income','transfer'].map(t=>'<button type="button" class="type-tab '+(t===type?'active':'')+'" data-modal-type="'+t+'">'+(t==='transfer'?'Transfer':t[0].toUpperCase()+t.slice(1))+'</button>').join('')+'</div><div class="form-grid"><div class="form-field full"><label>Amount</label><input name="amount" type="number" min="1" step="1" placeholder="0" required></div>'+(transfer?'<div class="form-field"><label>From wallet</label><select name="walletId">'+optWallets(from)+'</select></div><div class="form-field"><label>To wallet</label><select name="toWalletId">'+optWallets(to&&to.id)+'</select></div>':'<div class="form-field '+(type==='income'?'full':'')+'"><label>'+(type==='income'?'Income source':'Category')+'</label><select name="categoryId">'+optCats(type,cid)+'</select>'+(type==='income'?'<small>Records income from this source in the selected period.</small>':'')+'</div>'+(type==='income'?'':'<div class="form-field"><label>Wallet</label><select name="walletId">'+optWallets(walletId)+'</select></div>'))+''+dateFieldMarkup(date())+'<div class="form-field"><label>What was it for?</label><input name="name" maxlength="50" placeholder="A little note"></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary" type="submit">Save transaction</button></div></form>';
   }
   function openTransaction(type,cid,wid){if(!profile()){openProfileForm();toast('Create a profile first');return}openModal(type==='transfer'?'Move money':type==='income'?'Record income':'New transaction',transactionForm(type,cid,wid));}
   function renderActivity(){
@@ -735,8 +804,8 @@
     const from=$('#detailFrom').value||detailFrom||dateOffset(0,1),to=$('#detailTo').value||detailTo||date();
     if($('#detailFrom').value!==from)$('#detailFrom').value=from;if($('#detailTo').value!==to)$('#detailTo').value=to;
     detailFrom=from;detailTo=to;
-    const matching=transactionsForItem(p,selection),activeInRange=matching.filter(t=>!t.archived&&(!from||t.date>=from)&&(!to||t.date<=to));
-    let total=selection.kind==='account'?Number(item.balance||0):item.type==='income'?matching.filter(t=>t.type==='income'&&(!from||t.date>=from)&&(!to||t.date<=to)).reduce((n,t)=>n+Number(t.amount||0),0):activeInRange.filter(t=>t.type==='expense').reduce((n,t)=>n+Number(t.amount||0),0);
+    const matching=transactionsForItem(p,selection),activeInRange=matching.filter(t=>!t.archived&&isActualTransaction(t)&&(!from||t.date>=from)&&(!to||t.date<=to));
+    let total=selection.kind==='account'?effectiveWalletBalance(p,item):item.type==='income'?matching.filter(t=>t.type==='income'&&isActualTransaction(t)&&(!from||t.date>=from)&&(!to||t.date<=to)).reduce((n,t)=>n+Number(t.amount||0),0):activeInRange.filter(t=>t.type==='expense').reduce((n,t)=>n+Number(t.amount||0),0);
     $('#detailBalance').textContent=money(total);
     const query=($('#detailSearch').value||'').trim().toLowerCase(),filter=$('#detailTypeFilter').value;
     const rows=matching.filter(t=>(!from||t.date>=from)&&(!to||t.date<=to)&&(filter==='archived'?!!t.archived:!t.archived&&(filter==='all'||t.type===filter))&&((t.name||'')+' '+(t.note||'')+' '+(t.categoryName||'')+' '+(t.walletName||'')+' '+(t.toWalletName||'')).toLowerCase().includes(query)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||''));
@@ -765,11 +834,12 @@
   }
   function renderReports(){
     const s=sums();$('#reportKpis').innerHTML='<div class="report-kpi"><small>Income this month</small><strong class="income-total">'+money(s.income)+'</strong></div><div class="report-kpi"><small>Expenses this month</small><strong>'+money(s.expense)+'</strong></div><div class="report-kpi"><small>Transfers this month</small><strong class="amount-transfer">'+money(s.transfer)+'</strong></div><div class="report-kpi"><small>Difference</small><strong class="income-total">'+money(s.income-s.expense)+'</strong></div>';
+    const plannedTotals={income:0,expense:0,transfer:0},plannedRows=(profile()?.transactions||[]).filter(t=>t.date.slice(0,7)===keyMonth(month)&&isFuturePlanned(t));plannedRows.forEach(t=>{if(Object.prototype.hasOwnProperty.call(plannedTotals,t.type))plannedTotals[t.type]+=Number(t.amount||0)});const plannedParts=[['income','Income'],['expense','Expenses'],['transfer','Transfers']].filter(([type])=>plannedTotals[type]>0).map(([type,label])=>label+' '+money(plannedTotals[type]));$('#plannedReportSummary').hidden=!plannedRows.length;$('#plannedReportSummary').textContent=plannedRows.length?'Planned this month · '+plannedParts.join(' · ')+' · excluded from actual totals':'';
     const rows=cats('expense').map(c=>({c:c,n:spent(c.id)})).filter(x=>x.n).sort((a,b)=>b.n-a.n),sum=rows.reduce((n,x)=>n+x.n,0);let angle=0,stops=[];
     rows.forEach(x=>{const a=angle;angle+=x.n/sum*100;stops.push(x.c.color+' '+a+'% '+angle+'%')});
     $('#categoryChart').innerHTML=rows.length?'<div class="donut-wrap"><div class="donut-chart" style="background:conic-gradient('+stops.join(',')+')"><div class="donut-center">'+money(sum)+'<small>spent</small></div></div><div class="donut-legend">'+rows.slice(0,5).map(x=>'<div class="donut-legend-row"><span><i style="--legend:'+x.c.color+'"></i>'+esc(x.c.name)+'</span><strong>'+Math.round(x.n/sum*100)+'%</strong></div>').join('')+'</div></div>':'<div class="chart-empty">Add an expense to see your spending breakdown.</div>';
     const count=$('#reportPeriod').value==='six'?6:1,periods=[];
-    for(let i=count-1;i>=0;i--){const d=new Date(today.getFullYear(),today.getMonth()-i,1),m=sums(d);periods.push({label:d.toLocaleDateString('en-US',{month:'short'}),income:m.income,expense:m.expense})}
+    const reportToday=new Date();for(let i=count-1;i>=0;i--){const d=new Date(reportToday.getFullYear(),reportToday.getMonth()-i,1),m=sums(d);periods.push({label:d.toLocaleDateString('en-US',{month:'short'}),income:m.income,expense:m.expense})}
     const max=Math.max(1,...periods.map(x=>Math.max(x.income,x.expense)));
     $('#lineChart').innerHTML='<div style="height:190px;display:grid;grid-template-columns:repeat('+periods.length+',1fr);gap:8px;padding:12px 4px 0;border-bottom:1px solid #eef0f1">'+periods.map(x=>'<div style="height:100%;display:grid;grid-template-rows:1fr auto;align-items:end;min-width:0"><div style="height:100%;display:flex;align-items:end;justify-content:center;gap:4px"><i title="Income '+money(x.income)+'" style="width:20%;height:'+Math.max(2,x.income/max*100)+'%;background:#81aa8b;border-radius:4px 4px 0 0"></i><i title="Spending '+money(x.expense)+'" style="width:20%;height:'+Math.max(2,x.expense/max*100)+'%;background:#d6a36c;border-radius:4px 4px 0 0"></i></div><small style="font-size:8px;color:#99a29b;text-align:center;padding:4px 0">'+x.label+'</small></div>').join('')+'</div>';
     $('#reportCategoryDetails').innerHTML=cats('expense').map(c=>'<div class="detail-budget-row"><span class="category-info"><span class="category-icon" style="background:'+c.color+'20;color:'+c.color+'">'+esc(c.icon)+'</span><strong>'+esc(c.name)+'</strong></span><span class="detail-track"><i style="width:'+(c.budget?Math.min(100,spent(c.id)/c.budget*100):0)+'%;--track:'+c.color+'"></i></span><span class="detail-number">'+money(spent(c.id))+(c.budget?' / '+money(c.budget):'')+'</span></div>').join('');
@@ -789,7 +859,7 @@
   }
   function walletForm(id){
     const old=id&&wallet(id);icon=old&&old.icon||'💳';color=old&&old.color||'#d8eee2';
-    return '<form id="walletForm" data-id="'+(id||'')+'"><div class="form-field"><label>Account name</label><input name="name" required value="'+esc(old&&old.name||'')+'" placeholder="e.g. Travel savings"></div><div class="form-field"><label>Icon</label><div class="icon-options">'+iconSet.map(i=>'<button class="icon-option '+(icon===i?'selected':'')+'" type="button" data-icon="'+i+'">'+i+'</button>').join('')+'</div></div><div class="form-field"><label>Color</label><div class="color-options">'+colors.map(c=>'<button class="color-option '+(color===c?'selected':'')+'" type="button" style="background:'+c+'" data-color="'+c+'"></button>').join('')+'</div></div><div class="form-field"><label>Current balance</label><input name="balance" type="number" required value="'+(old?old.balance:0)+'"></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Save account</button></div></form>';
+    return '<form id="walletForm" data-id="'+(id||'')+'"><div class="form-field"><label>Account name</label><input name="name" required value="'+esc(old&&old.name||'')+'" placeholder="e.g. Travel savings"></div><div class="form-field"><label>Icon</label><div class="icon-options">'+iconSet.map(i=>'<button class="icon-option '+(icon===i?'selected':'')+'" type="button" data-icon="'+i+'">'+i+'</button>').join('')+'</div></div><div class="form-field"><label>Color</label><div class="color-options">'+colors.map(c=>'<button class="color-option '+(color===c?'selected':'')+'" type="button" style="background:'+c+'" data-color="'+c+'"></button>').join('')+'</div></div><div class="form-field"><label>Current balance</label><input name="balance" type="number" required value="'+(old?walletBalance(old):0)+'"></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Save account</button></div></form>';
   }
   function openDebt(){
     openModal('Add a debt','<form id="debtForm"><div class="form-field"><label>Who or what?</label><input name="name" required placeholder="A person or loan"></div><div class="form-grid"><div class="form-field"><label>Direction</label><select name="direction"><option value="owed_to_me">They owe me</option><option value="owed_by_me">I owe them</option></select></div><div class="form-field"><label>Remaining amount</label><input name="amount" type="number" min="1" required></div></div><div class="form-field"><label>Note · optional</label><input name="note" placeholder="A little context"></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Save debt</button></div></form>');
@@ -797,8 +867,8 @@
   function openProfileForm(){openModal(state.profiles.length?'Add a profile':'Create your first profile','<form id="profileForm"><div class="form-field"><label>Profile name</label><input name="name" required maxlength="80" placeholder="e.g. Household budget"></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button class="button button-primary">Create profile</button></div></form>')}
   function ensureProfile(){if(profile())return true;openProfileForm();return false}
   function exportCsv(){
-    const p=profile(),rows=[['date','type','name','category','wallet','to_wallet','amount','note','author','created_at']];
-    (p?.transactions||[]).forEach(t=>rows.push([t.date,t.type,t.name||'',cat(t.categoryId)&&cat(t.categoryId).name||'',wallet(t.walletId)&&wallet(t.walletId).name||'',wallet(t.toWalletId)&&wallet(t.toWalletId).name||'',t.amount,t.note||'',t.authorName||'',t.createdAt||'']));
+    const p=profile(),rows=[['date','type','flow','status','name','category','wallet','to_wallet','amount','note','author','created_at']];
+    (p?.transactions||[]).forEach(t=>rows.push([t.date,t.type,t.incomeSourceEffect==='receipt'?'income-receipt':t.transferKind==='income-allocation'?'income-allocation':t.type==='transfer'?'account-transfer':t.type,isFuturePlanned(t)?'Planned':'Actual',t.name||'',cat(t.categoryId)&&cat(t.categoryId).name||'',wallet(t.walletId)&&wallet(t.walletId).name||'',wallet(t.toWalletId)&&wallet(t.toWalletId).name||'',t.amount,t.note||'',t.authorName||'',t.createdAt||'']));
     const text=rows.map(r=>r.map(x=>'"'+String(spreadsheetSafe(x)).replace(/"/g,'""')+'"').join(',')).join('\r\n'),a=document.createElement('a');
     a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download='tally-transactions.csv';a.click();URL.revokeObjectURL(a.href);toast('CSV downloaded');
   }
@@ -883,6 +953,7 @@
     if(e.target.closest('#detailBack')){setView('overview');return}
     if(e.target.closest('#detailEdit')){editDetailItem();return}
     if(e.target.closest('#detailAdd')){if(!detailSelection)return;if(detailSelection.kind==='account')openTransaction('expense','',detailSelection.id);else{const item=cat(detailSelection.id);if(item)openTransaction(item.type,item.id)}return}
+    const editDate=e.target.closest('[data-edit-transaction-date]');if(editDate){openTransactionDateEditor(editDate.dataset.editTransactionDate);return}
     const deleteChoice=e.target.closest('[data-delete-choice]');if(deleteChoice){applyDeleteChoice(deleteChoice.dataset.deleteChoice);return}
     const modalTrash=e.target.closest('#modalTrash');if(modalTrash){openDeleteConfirmation(modalTrash.dataset.deleteKind,modalTrash.dataset.deleteId);return}
     const deleteTx=e.target.closest('[data-delete-transaction]');if(deleteTx){openDeleteConfirmation('transaction',deleteTx.dataset.deleteTransaction);return}
@@ -947,12 +1018,19 @@
       const entire=fd.get('rangeMode')==='all';if(!entire&&fd.get('from')>fd.get('to')){toast('Choose a valid date range');return}
       exportStatistics(fd.get('from'),fd.get('to'),fd.get('scope'),'csv',entire).catch(error=>{updateAccountUI('Export failed. Your saved data remains unchanged. '+(error.message||''),'error');toast('Export failed')});return;
     }
+    if(f.id==='transactionDateForm'){
+      const tx=p?.transactions?.find(t=>t.id===f.dataset.id),newDate=fd.get('date');if(!tx||!parseDateKey(newDate)){toast('Choose a valid date');return}
+      const planned=newDate>date();if(planned&&tx.balanceEffectsApplied!==false){changeTransactionWalletBalances(p,tx,-1);tx.balanceEffectsApplied=false}else if(!planned&&tx.balanceEffectsApplied===false){tx.balanceEffectsApplied=true;changeTransactionWalletBalances(p,tx,1)}
+      tx.date=newDate;if(planned)tx.planned=true;else delete tx.planned;
+      const editedAt=new Date().toISOString(),editor=memberDisplayName||cloudUser?.user_metadata?.full_name||'';tx.updatedAt=editedAt;tx.updatedBy=cloudUser?.id||null;tx.updatedByName=editor;
+      save();closeModal();render();toast(planned?'Date updated · planned':'Transaction date updated');return;
+    }
     if(f.id==='transactionForm'){
       const type=$('.type-tab.active',f).dataset.modalType;
       saveTransactionEntry({type,amount:fd.get('amount'),walletId:fd.get('walletId'),toWalletId:fd.get('toWalletId'),categoryId:fd.get('categoryId'),name:fd.get('name'),date:fd.get('date')});return;
     }
     if(f.id==='quickTransactionForm'){
-      saveTransactionEntry({type:f.dataset.type,transferKind:f.dataset.transferKind,incomeSourceId:f.dataset.incomeSourceId,amount:fd.get('amount'),walletId:f.dataset.walletId,toWalletId:f.dataset.toWalletId,categoryId:f.dataset.categoryId});return;
+      saveTransactionEntry({type:f.dataset.type,transferKind:f.dataset.transferKind,incomeSourceId:f.dataset.incomeSourceId,amount:fd.get('amount'),walletId:f.dataset.walletId,toWalletId:f.dataset.toWalletId,categoryId:f.dataset.categoryId,date:fd.get('date')});return;
     }
     if(f.id==='categoryForm'){
       if(!p){openProfileForm();return}p.categories=p.categories||[];p.transactions=p.transactions||[];
@@ -961,7 +1039,7 @@
     }
     if(f.id==='walletForm'){
       if(!p){openProfileForm();return}p.wallets=p.wallets||[];
-      const id=f.dataset.id,obj={id:id||uid(),name:fd.get('name').trim(),icon:icon,color:color,balance:Number(fd.get('balance'))||0},old=wallet(id);if(old)Object.assign(old,obj);else p.wallets.push(obj);save();closeModal();render();toast('Wallet saved');return;
+      const id=f.dataset.id,old=wallet(id),displayedBalance=Number(fd.get('balance'))||0,obj={id:id||uid(),name:fd.get('name').trim(),icon:icon,color:color,balance:old?displayedBalance-walletPendingEffect(p,id):displayedBalance};if(old)Object.assign(old,obj);else p.wallets.push(obj);save();closeModal();render();toast('Wallet saved');return;
     }
     if(f.id==='debtForm'){if(!p){openProfileForm();return}p.debts=p.debts||[];p.debts.push({id:uid(),name:fd.get('name').trim(),direction:fd.get('direction'),amount:Number(fd.get('amount')),note:fd.get('note').trim()});save();closeModal();render();toast('Debt saved');return}
     if(f.id==='paymentForm'){const d=p.debts.find(x=>x.id===f.dataset.id);if(d){d.amount=Math.max(0,d.amount-Number(fd.get('amount')));if(!d.amount)p.debts=p.debts.filter(x=>x.id!==d.id)}save();closeModal();render();toast('Debt balance updated');return}
@@ -986,13 +1064,13 @@
     if(!ensureProfile()){e.target.value='';return}
     file.text().then(text=>{const rows=parseCsv(text),heads=(rows.shift()||[]).map(x=>x.trim().toLowerCase());let count=0;const p=profile();if(!p)return;p.transactions=p.transactions||[];p.categories=p.categories||[];p.wallets=p.wallets||[];
       const fingerprints=new Set(p.transactions.map(t=>[t.date,t.type,t.amount,t.walletId,t.toWalletId||'',t.categoryId||'',(t.name||'').trim().toLowerCase()].join('|')));
-      rows.forEach(r=>{const get=k=>r[heads.indexOf(k)]||'',amount=Number(get('amount')),type=get('type').toLowerCase(),flow=get('flow').toLowerCase(),d=get('date'),incomeReceipt=type==='income'&&flow==='income-receipt',incomeAllocation=type==='transfer'&&flow==='income-allocation';if(!(amount>0)||!['income','expense','transfer'].includes(type)||!/^\d{4}-\d{2}-\d{2}$/.test(d))return;
+      rows.forEach(r=>{const get=k=>r[heads.indexOf(k)]||'',amount=Number(get('amount')),type=get('type').toLowerCase(),flow=get('flow').toLowerCase(),d=get('date'),incomeReceipt=type==='income'&&flow==='income-receipt',incomeAllocation=type==='transfer'&&flow==='income-allocation',planned=get('status').toLowerCase()==='planned'||d>date();if(!(amount>0)||!['income','expense','transfer'].includes(type)||!parseDateKey(d))return;
         const categoryType=incomeReceipt||incomeAllocation?'income':type,c=p.categories.find(x=>x.name.toLowerCase()===get('category').toLowerCase()&&x.type===categoryType),w=incomeReceipt?(get('wallet')?p.wallets.find(x=>x.name.toLowerCase()===get('wallet').toLowerCase()):null):p.wallets.find(x=>x.name.toLowerCase()===get('wallet').toLowerCase())||p.wallets[0],to=p.wallets.find(x=>x.name.toLowerCase()===get('to_wallet').toLowerCase());if((!incomeReceipt&&!w)||(incomeReceipt&&get('wallet')&&!w)||((incomeReceipt||incomeAllocation)&&!c)||(incomeAllocation&&!w))return;
         const fingerprint=[d,type,amount,w&&w.id||'',to&&to.id||'',c&&c.id||'',get('name').trim().toLowerCase()].join('|');if(fingerprints.has(fingerprint))return;fingerprints.add(fingerprint);
-        const createdAt=new Date().toISOString(),authorName=memberDisplayName||cloudUser?.user_metadata?.full_name||'',t={id:uid(),date:d,type:type,name:get('name'),amount:amount,categoryId:c&&c.id||'',categoryName:c&&c.name||'',categoryIcon:c&&c.icon||'',categoryColor:c&&c.color||'',createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};
-        if(incomeReceipt){t.incomeSourceId=c.id;t.incomeSourceEffect='receipt';if(w){t.walletId=w.id;t.walletName=w.name;w.balance+=amount}}
-        else if(incomeAllocation){const effects=sourceBalanceEffects(p,c.id,amount);if(!effects)return;t.transferKind='income-allocation';t.incomeSourceId=c.id;t.sourceBalanceEffects=effects;t.walletId=w.id;t.walletName=w.name;w.balance+=amount}
-        else{t.walletId=w.id;t.walletName=w.name;if(type==='income')w.balance+=amount;else if(type==='expense')w.balance-=amount;else if(to){t.toWalletId=to.id;t.toWalletName=to.name;w.balance-=amount;to.balance+=amount}}
+        const createdAt=new Date().toISOString(),authorName=memberDisplayName||cloudUser?.user_metadata?.full_name||'',t={id:uid(),date:d,type:type,name:get('name'),amount:amount,categoryId:c&&c.id||'',categoryName:c&&c.name||'',categoryIcon:c&&c.icon||'',categoryColor:c&&c.color||'',createdAt,authorId:cloudUser&&cloudUser.id||null,authorName,updatedAt:createdAt,updatedBy:cloudUser&&cloudUser.id||null,updatedByName:authorName};if(planned){t.planned=true;t.balanceEffectsApplied=false}
+        if(incomeReceipt){t.incomeSourceId=c.id;t.incomeSourceEffect='receipt';if(w){t.walletId=w.id;t.walletName=w.name;if(!planned)w.balance+=amount}}
+        else if(incomeAllocation){const effects=sourceBalanceEffects(p,c.id,amount);if(!effects)return;t.transferKind='income-allocation';t.incomeSourceId=c.id;t.sourceBalanceEffects=effects;t.walletId=w.id;t.walletName=w.name;if(!planned)w.balance+=amount}
+        else{t.walletId=w.id;t.walletName=w.name;if(type==='income'&&!planned)w.balance+=amount;else if(type==='expense'&&!planned)w.balance-=amount;else if(type==='transfer'&&to){t.toWalletId=to.id;t.toWalletName=to.name;if(!planned){w.balance-=amount;to.balance+=amount}}}
         p.transactions.push(t);count++;
       });save();render();toast(count+' transaction'+(count===1?'':'s')+' imported');
     }).catch(()=>toast('Could not read the CSV'));e.target.value='';
@@ -1008,6 +1086,7 @@
     else if(e.key==='Enter'&&!$('.quick-confirm').disabled){$('.quick-confirm').click();e.preventDefault()}
   });
   window.addEventListener('offline',()=>updateAccountUI('Offline · changes are saved locally and queued for sync.','offline'));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAtLocalDateChange()});
   window.addEventListener('online',()=>{
     if(cloudUser&&householdId){updateAccountUI('Internet restored · retrying saved changes.','pending');syncToCloud();saveMemberSettings().catch(error=>updateAccountUI('Member settings remain local until sync succeeds. '+(error.message||''),'error'))}
     else if(cloudUser){updateAccountUI('Internet restored · reconnecting to the household.','pending');hydrateCloud(cloudUser)}
@@ -1017,5 +1096,5 @@
   if('serviceWorker' in navigator)navigator.serviceWorker.register(new URL('./service-worker.js',window.location.href),{scope:new URL('./',window.location.href).pathname,updateViaCache:'none'}).catch(()=>{});
   const cloudConfig=window.TALLY_SUPABASE_CONFIG||{};
   document.body.classList.toggle('cloud-hydrating',!!navigator.onLine&&!!window.supabase&&!!cloudConfig.url&&!!cloudConfig.publishableKey);
-  document.body.classList.toggle('dark',state.theme==='dark');render();updateAccountUI(localRecoverySaved?'Sync failed · unreadable local data was preserved in browser recovery storage. Export current data before continuing.':navigator.onLine?'Connecting to Supabase…':'Offline · saved on this device.',localRecoverySaved?'error':navigator.onLine?'pending':'offline');initializeSupabase();
+  document.body.classList.toggle('dark',state.theme==='dark');render();refreshAtLocalDateChange();updateAccountUI(localRecoverySaved?'Sync failed · unreadable local data was preserved in browser recovery storage. Export current data before continuing.':navigator.onLine?'Connecting to Supabase…':'Offline · saved on this device.',localRecoverySaved?'error':navigator.onLine?'pending':'offline');initializeSupabase();
 })();
