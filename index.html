@@ -19,6 +19,16 @@
           <span class="profile-name" id="profileName">Create profile</span>
           <span class="chevron" aria-hidden="true">⌄</span>
         </button>
+        <div class="date-range header-date-range" aria-label="Choose month range">
+          <button class="range-arrow" id="prevMonth" type="button" aria-label="Previous month">‹</button>
+          <label class="range-label">
+            <span class="month-label-full" id="monthLabel">Dec 1 – 31, 2026</span>
+            <span class="month-label-short" id="monthLabelShort">Dec 1–31 '26</span>
+            <input id="monthInput" type="month" aria-label="Select month">
+            <span class="range-caret" aria-hidden="true">⌄</span>
+          </label>
+          <button class="range-arrow" id="nextMonth" type="button" aria-label="Next month">›</button>
+        </div>
         <button class="icon-button theme-toggle" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle theme">◐</button>
       </div>
     </header>
@@ -27,15 +37,6 @@
       <section class="view active dashboard-view" id="overviewView" aria-labelledby="dashboardTitle">
         <div class="dashboard-toolbar">
           <h1 id="dashboardTitle">Dashboard</h1>
-          <div class="date-range" aria-label="Choose month range">
-            <button class="range-arrow" id="prevMonth" type="button" aria-label="Previous month">‹</button>
-            <label class="range-label">
-              <span id="monthLabel">Dec 1 – 31, 2026</span>
-              <input id="monthInput" type="month" aria-label="Select month">
-              <span class="range-caret" aria-hidden="true">⌄</span>
-            </label>
-            <button class="range-arrow" id="nextMonth" type="button" aria-label="Next month">›</button>
-          </div>
         </div>
         <div id="emptyProfilePrompt" class="empty-profile-prompt" hidden><span>Your budget is empty. Create a profile to begin.</span><button class="button button-outline" type="button" data-create-profile>Create profile</button></div>
 

@@ -21,26 +21,31 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 [hidden] { display: none !important; }
 a { color: inherit; text-decoration: none; }
 .app-shell { width: min(100%, 1240px); min-height: 100vh; margin: 0 auto; padding: 0 28px calc(82px + env(safe-area-inset-bottom)); }
-.app-header { height: 46px; display: flex; align-items: center; justify-content: flex-end; border-bottom: 1px solid var(--line); }
-.header-actions { display: flex; align-items: center; gap: 9px; }
+.app-header { height: 48px; display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.header-actions { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(34px, 1fr); align-items: center; gap: 8px; }
 .profile-switch { display: flex; align-items: center; gap: 8px; padding: 4px 9px 4px 4px; background: transparent; border: 1px solid transparent; border-radius: 24px; }
+.profile-switch { justify-self: start; min-width: 0; }
 .profile-switch:hover { background: var(--surface); border-color: var(--line); }
 .profile-avatar { width: 29px; height: 29px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: #e5f0e7; color: #376c4d; font-size: 11px; font-weight: 700; }
 .profile-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 600; }
 .chevron { color: var(--muted); font-size: 12px; }
 .icon-button { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); font-size: 16px; }
+.theme-toggle { justify-self: end; }
 .main-content { min-height: calc(100vh - 128px); }
 .cloud-hydrating .money-board, .cloud-hydrating .drag-hint { visibility: hidden; }
 .view { display: none; padding: 22px 0 26px; }
 .view.active { display: block; }
+.dashboard-view { padding-top: 10px; }
 h1, h2, h3, p { margin-top: 0; }
 h1 { margin-bottom: 0; font-size: 21px; line-height: 1.2; letter-spacing: -.65px; font-weight: 680; }
 h2 { margin-bottom: 0; font-size: 14px; font-weight: 650; letter-spacing: -.2px; }
-.dashboard-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
+.dashboard-toolbar { display: flex; align-items: center; justify-content: flex-start; gap: 14px; margin-bottom: 8px; }
 .date-range { height: 34px; display: flex; align-items: center; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.header-date-range { justify-self: center; }
 .range-arrow { width: 27px; height: 27px; display: grid; place-items: center; border: 0; border-radius: 7px; color: var(--muted); background: transparent; font-size: 19px; line-height: 1; }
 .range-arrow:hover { background: var(--surface-soft); color: var(--text); }
 .range-label { position: relative; min-width: 132px; height: 27px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 6px; font-size: 10px; font-weight: 600; cursor: pointer; }
+.month-label-short { display: none; }
 .range-label input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .range-caret { color: var(--muted); font-size: 12px; }
 .money-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
@@ -420,18 +425,20 @@ body.dark .report-tab.active { box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 }
 @media (max-width: 760px) {
   .app-shell { padding: 0 14px calc(75px + env(safe-area-inset-bottom)); }
-  .app-header { height: 42px; }
-  .profile-switch { gap: 5px; padding: 3px 6px 3px 3px; }
+  .app-header { height: 40px; }
+  .header-actions { grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; }
+  .profile-switch { max-width: 100%; overflow: hidden; gap: 5px; padding: 3px 6px 3px 3px; }
   .profile-avatar { width: 26px; height: 26px; }
-  .profile-name { max-width: 96px; font-size: 9px; }
-  .icon-button { width: 31px; height: 31px; }
+  .profile-name { max-width: clamp(44px, 16vw, 96px); font-size: 9px; }
+  .icon-button { width: 30px; height: 30px; }
   .main-content { min-height: calc(100vh - 120px); }
   .view { padding: 14px 0 18px; }
+  .dashboard-view { padding-top: 8px; }
   h1 { font-size: 19px; }
-  .dashboard-toolbar { margin-bottom: 9px; }
-  .date-range { height: 31px; }
-  .range-label { min-width: 124px; height: 25px; font-size: 9px; }
-  .range-arrow { width: 24px; height: 24px; }
+  .dashboard-toolbar { margin-bottom: 7px; }
+  .date-range { height: 30px; }
+  .range-label { min-width: 112px; height: 24px; font-size: 9px; }
+  .range-arrow { width: 22px; height: 22px; }
   .money-board { grid-template-columns: 1fr; border: 0; background: transparent; }
   .board-section { padding: 7px 0 8px; }
   .board-section + .board-section { border-left: 0; border-top: 1px solid var(--line); }
@@ -494,11 +501,19 @@ body.dark .report-tab.active { box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 }
 @media (max-width: 390px) {
   .app-shell { padding-right: 10px; padding-left: 10px; }
-  .profile-name { max-width: 72px; }
+  .app-header { height: 36px; }
+  .header-actions { gap: 4px; }
+  .profile-switch { gap: 4px; padding: 2px 4px 2px 2px; }
+  .profile-name { max-width: 56px; font-size: 8px; }
+  .profile-avatar { width: 25px; height: 25px; }
+  .theme-toggle { width: 28px; height: 28px; }
+  .header-date-range { height: 28px; gap: 2px; padding: 2px; }
+  .range-label { width: clamp(70px, 25vw, 82px); min-width: 0; height: 22px; gap: 3px; padding: 0 2px; font-size: 8px; }
+  .month-label-full { display: none; }
+  .month-label-short { display: inline; white-space: nowrap; }
+  .range-arrow { width: 18px; height: 20px; font-size: 15px; }
   .dashboard-toolbar { gap: 6px; }
   h1 { font-size: 17px; }
-  .range-label { min-width: 113px; padding: 0 3px; font-size: 8px; }
-  .range-arrow { width: 20px; }
   .category-grid, .wallet-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .report-kpi small { font-size: 7px; }
   .report-kpi strong { font-size: 12px; }
@@ -567,9 +582,9 @@ body.dark .household-member, body.dark .migration-compare > div, body.dark .invi
 .detail-add-button { position: fixed; z-index: 8; right: max(22px,calc((100vw - 1200px)/2 + 36px)); bottom: calc(24px + env(safe-area-inset-bottom)); width: 48px; height: 48px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--green); color: white; box-shadow: 0 5px 18px rgba(28,60,39,.24); font-size: 27px; line-height: 1; }
 .item-details-open .bottom-nav { display: none; }
 .transaction-controls { display: flex; align-items: center; gap: 3px; }
-.transaction-trash, .transaction-restore, .transaction-date-edit { width: 27px; height: 27px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); }
-.transaction-trash svg, .transaction-date-edit svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.transaction-trash:hover, .transaction-restore:hover, .transaction-date-edit:hover { border-color: var(--line); background: var(--surface-soft); color: var(--green); }
+.transaction-trash, .transaction-restore, .transaction-date-edit, .transaction-duplicate { width: 27px; height: 27px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); }
+.transaction-trash svg, .transaction-date-edit svg, .transaction-duplicate svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.transaction-trash:hover, .transaction-restore:hover, .transaction-date-edit:hover, .transaction-duplicate:hover { border-color: var(--line); background: var(--surface-soft); color: var(--green); }
 .transaction-restore { font-size: 15px; }
 .transaction-archived { opacity: .72; }
 .archived-tag { display: inline-block; margin-left: 5px; padding: 2px 4px; border-radius: 4px; background: var(--surface-soft); color: var(--muted); font-size: 7px; font-weight: 500; vertical-align: middle; }

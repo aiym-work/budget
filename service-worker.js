@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tally-shell-v10';
+const CACHE_NAME = 'tally-shell-v11';
 const SHELL = [
   './',
   './index.html',
