@@ -1,4 +1,4 @@
-# Tally — household finance
+# CoCoin — household finance
 
 A free, local-first finance app with a compact income, accounts, and expenses board. It is built with original HTML, CSS, and JavaScript and has no build step. The Supabase JavaScript client is bundled locally.
 

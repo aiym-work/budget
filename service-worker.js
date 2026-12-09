@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tally-shell-v13';
+const CACHE_NAME = 'cocoin-shell-v14';
 const SHELL = [
   './',
   './index.html',
@@ -8,7 +8,13 @@ const SHELL = [
   './manifest.webmanifest',
   './vendor/supabase.min.js',
   './vendor/exceljs.min.js',
-  './icons/tally.svg'
+  './icons/cocoin-192.png',
+  './icons/cocoin-512.png',
+  './icons/cocoin-maskable-192.png',
+  './icons/cocoin-maskable-512.png',
+  './icons/apple-touch-icon.png',
+  './icons/favicon-16.png',
+  './icons/favicon-32.png'
 ];
 const STATIC_PATHS = new Set(SHELL.map(path => new URL(path, self.location.href).pathname));
 
@@ -17,7 +23,7 @@ self.addEventListener('install', event => {
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('tally-shell-') && key !== CACHE_NAME).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => (key.startsWith('tally-shell-') || key.startsWith('cocoin-shell-')) && key !== CACHE_NAME).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', event => {

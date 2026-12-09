@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Tally — personal finance",
-  "short_name": "Tally",
+  "name": "CoCoin",
+  "short_name": "CoCoin",
   "description": "A simple private household budget.",
   "start_url": "./",
   "scope": "./",
@@ -10,10 +10,28 @@
   "theme_color": "#f7f8f5",
   "icons": [
     {
-      "src": "./icons/tally.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "./icons/cocoin-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/cocoin-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/cocoin-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icons/cocoin-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

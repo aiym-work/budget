@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tiny standard-library server for Tally and its public Supabase client config."""
+"""Tiny standard-library server for CoCoin and its public Supabase client config."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
-class TallyHandler(SimpleHTTPRequestHandler):
+class CoCoinHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
@@ -34,12 +34,12 @@ class TallyHandler(SimpleHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the Tally personal finance prototype.")
+    parser = argparse.ArgumentParser(description="Run the CoCoin personal finance prototype.")
     parser.add_argument("--port", type=int, default=4173)
     parser.add_argument("--host", "--bind", dest="host", default="0.0.0.0")
     args = parser.parse_args()
-    server = ThreadingHTTPServer((args.host, args.port), TallyHandler)
-    print("Tally is serving on http://%s:%s" % (args.host, args.port), flush=True)
+    server = ThreadingHTTPServer((args.host, args.port), CoCoinHandler)
+    print("CoCoin is serving on http://%s:%s" % (args.host, args.port), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

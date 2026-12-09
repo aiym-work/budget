@@ -5,9 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f7f8f5">
   <meta name="description" content="A simple view of your money.">
-  <title>Tally — personal finance</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="CoCoin">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>CoCoin — personal finance</title>
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="icon" href="./icons/tally.svg" type="image/svg+xml">
+  <link rel="icon" href="./icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="./icons/favicon-16.png" type="image/png" sizes="16x16">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" sizes="180x180">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -173,7 +178,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="money-drag-ghost" id="moneyDragGhost" aria-hidden="true" hidden><span class="money-drag-glyph">₸</span></div>
-  <div class="modal-backdrop" id="modalBackdrop" hidden><section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-header"><div class="modal-title-group"><button class="modal-trash-button" id="modalTrash" type="button" aria-label="Delete item" title="Delete" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></svg></button><div><p class="eyebrow" id="modalEyebrow">TALLY</p><h2 id="modalTitle">New transaction</h2></div></div><button class="close-button" id="closeModal" type="button" aria-label="Close dialog">×</button></div><div id="modalBody"></div></section></div>
+  <div class="modal-backdrop" id="modalBackdrop" hidden><section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-header"><div class="modal-title-group"><button class="modal-trash-button" id="modalTrash" type="button" aria-label="Delete item" title="Delete" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></svg></button><div><p class="eyebrow" id="modalEyebrow">COCOIN</p><h2 id="modalTitle">New transaction</h2></div></div><button class="close-button" id="closeModal" type="button" aria-label="Close dialog">×</button></div><div id="modalBody"></div></section></div>
   <script src="vendor/supabase.min.js"></script>
   <script src="./supabase-config.js"></script>
   <script src="vendor/exceljs.min.js"></script>

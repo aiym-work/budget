@@ -32,7 +32,7 @@ jobs:
           cp index.html app.js styles.css manifest.webmanifest service-worker.js _site/
           cp vendor/supabase.min.js vendor/SUPABASE-LICENSE.txt vendor/exceljs.min.js vendor/EXCELJS-LICENSE.txt _site/vendor/
           mkdir -p _site/icons
-          cp icons/tally.svg _site/icons/
+          cp icons/cocoin-*.png icons/favicon-*.png icons/apple-touch-icon.png _site/icons/
           touch _site/.nojekyll
           python3 - <<'PY'
           import base64

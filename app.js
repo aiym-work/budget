@@ -425,7 +425,7 @@
   function backupObject(source){return {format:'tally-backup',version:5,exportedAt:new Date().toISOString(),household:source==='shared'&&householdId?{id:householdId,members:householdMembers.map(m=>({displayName:m.displayName,role:m.role}))}:null,state:backupStateSnapshot()}}
   async function downloadJsonBackup(){
     try{await refreshLatestForExport()}catch(error){updateAccountUI('Could not refresh cloud data. The local saved copy is available in this backup. '+(error.message||''),'error')}
-    dataDownload('tally-backup-'+date()+'.json',JSON.stringify(backupObject('shared'),null,2),'application/json');toast('Complete JSON backup downloaded');
+    dataDownload('cocoin-backup-'+date()+'.json',JSON.stringify(backupObject('shared'),null,2),'application/json');toast('Complete JSON backup downloaded');
   }
   function beginCreateHousehold(name){
     pendingHouseholdName=String(name||'Household').trim()||'Household';
@@ -510,7 +510,7 @@
     ]));
     if(format==='excel'){
       if(!window.ExcelJS)throw new Error('The Excel workbook library did not load.');
-      const workbook=new ExcelJS.Workbook();workbook.creator='Tally';workbook.created=new Date();workbook.modified=new Date();
+      const workbook=new ExcelJS.Workbook();workbook.creator='CoCoin';workbook.created=new Date();workbook.modified=new Date();
       const addSheet=(name,headers,body)=>{const sheet=workbook.addWorksheet(name);sheet.addRow(headers);body.forEach(row=>sheet.addRow(row));sheet.views=[{state:'frozen',ySplit:1}];sheet.autoFilter={from:{row:1,column:1},to:{row:1,column:Math.max(1,headers.length)}};sheet.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};sheet.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF367455'}};sheet.columns=headers.map((h,i)=>({width:Math.min(34,Math.max(12,String(h).length+3,...body.slice(0,80).map(r=>String(r[i]??'').length+2)))}));return sheet};
       const names=(p,id)=>p.categories?.find(c=>c.id===id)?.name||'',walletName=(p,id)=>p.wallets?.find(w=>w.id===id)?.name||'';
       const selectedTransactions=records.map(({p,t})=>({p,t}));
@@ -536,13 +536,13 @@
       addSheet('Deleted items',['Type','Profile','Deleted item','Related records','Affected transactions','Deleted at','Deleted by','Recoverable until','Deleted record contents'],recoverableTrash.map(({p,entry})=>[entry.kind||'',p.name||'',spreadsheetSafe(entry.label||''),(entry.items||[]).map(x=>(x.kind||'')+': '+(x.item?.name||x.item?.categoryName||x.item?.date||'Transaction')).join('; '),Number(entry.affectedTransactions||0),entry.deletedAt||'',entry.deletedByName||'',entry.purgeAt||'',JSON.stringify(entry.items||[])]));
       const months=new Map();selectedTransactions.forEach(({p,t})=>{if(!t.date)return;const key=(p.id||p.name)+'|'+p.currency+'|'+t.date.slice(0,7),row=months.get(key)||{profile:p.name||'',currency:p.currency||'KZT',month:t.date.slice(0,7),income:0,expenses:0,transfers:0,plannedIncome:0,plannedExpenses:0,plannedTransfers:0,count:0};const planned=isFuturePlanned(t),field=planned?t.type==='income'?'plannedIncome':t.type==='expense'?'plannedExpenses':'plannedTransfers':t.type==='income'?'income':t.type==='expense'?'expenses':'transfers';if(['income','expense','transfer'].includes(t.type))row[field]+=Number(t.amount||0);row.count++;months.set(key,row)});
       addSheet('Monthly Statistics',['Profile','Currency','Month','Income','Expenses','Net','Transfers','Transactions','Planned Income','Planned Expenses','Planned Transfers'],Array.from(months.values()).sort((a,b)=>a.month.localeCompare(b.month)).map(m=>[m.profile,m.currency,m.month,m.income,m.expenses,m.income-m.expenses,m.transfers,m.count,m.plannedIncome,m.plannedExpenses,m.plannedTransfers]));
-      const buffer=await workbook.xlsx.writeBuffer();dataDownload('tally-statistics-'+(entire?'all-history':from+'-to-'+to)+'.xlsx',buffer,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      const buffer=await workbook.xlsx.writeBuffer();dataDownload('cocoin-statistics-'+(entire?'all-history':from+'-to-'+to)+'.xlsx',buffer,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     }else{
       const budgetMovesCsv=[['profile','month','action','from_category_or_reserve','to_category','amount','comment','status','replaces_move','author','recorded_at'],...redistributionRecords.map(({p,move})=>{const target=(p.budgetMoves||[]).find(x=>x.id===move.targetId);return move.kind==='move'?[p.name||'',move.month,'Move',budgetMoveSourceLabel(p,move),(p.categories||[]).find(c=>c.id===move.toCategoryId)?.name||'',move.amount,move.comment||'',budgetMoveStatus(p,move.id),move.editOf||'',move.authorName||'',move.createdAt||'']:[p.name||'',target?.month||move.month||'',move.kind==='undo'?'Undo':'Restore',budgetMoveSourceLabel(p,target),(p.categories||[]).find(c=>c.id===target?.toCategoryId)?.name||'',target?.amount||0,move.comment||target?.comment||'',move.kind==='undo'?'Undone':'Restored',target?.id||'',move.authorName||'',move.createdAt||'']})];
       const reservesCsv=[['profile','account','reserve','currency','account_total','reserved_total','available_account_money','reserve_balance','created_by','created_at'],...reserveRecords.map(({p,w,reserve})=>[p.name||'',w.name||'',reserve.name||'Reserve',p.currency||'KZT',effectiveWalletBalance(p,w),walletReservedTotal(p,w),walletAvailable(p,w),reserveBalance(p,w,reserve),reserve.createdByName||'',reserve.createdAt||''])];
       const reserveActivityCsv=[['profile','date','account','reserve','action','amount','currency','comment','author','created_at'],...reserveActivity.map(x=>[x.p.name||'',x.date||'',x.w.name||'',x.reserve?.name||'',x.kind,x.amount,x.p.currency||'KZT',x.comment,x.author,x.event.createdAt||''])];
       const budgetHistoryCsv=[['profile','category','parent_category','month','currency','original_budget','adjusted_budget','actual_spending','overspending','remaining'],...budgetHistoryRows];
-      const csv=[...summary,...rows,...(budgetExportRows.length?[['monthly budgets','','','','','','','','','','','','','',''],...budgetExportRows]:[]),...budgetHistoryCsv,...budgetMovesCsv,...reservesCsv,...reserveActivityCsv].map(r=>r.map(v=>'"'+String(spreadsheetSafe(v)).replace(/"/g,'""')+'"').join(',')).join('\r\n');dataDownload('tally-statistics-'+from+'-to-'+to+'.csv','\ufeff'+csv,'text/csv;charset=utf-8')}
+      const csv=[...summary,...rows,...(budgetExportRows.length?[['monthly budgets','','','','','','','','','','','','','',''],...budgetExportRows]:[]),...budgetHistoryCsv,...budgetMovesCsv,...reservesCsv,...reserveActivityCsv].map(r=>r.map(v=>'"'+String(spreadsheetSafe(v)).replace(/"/g,'""')+'"').join(',')).join('\r\n');dataDownload('cocoin-statistics-'+from+'-to-'+to+'.csv','\ufeff'+csv,'text/csv;charset=utf-8')}
     closeModal();toast(format==='excel'?'Excel workbook downloaded':'CSV downloaded');
   }
   function validateBackupState(incoming){
@@ -597,7 +597,7 @@
   }
   function reviewRestore(data){
     const incoming=data&&data.format==='tally-backup'?data.state:data;
-    try{if(data?.format&&data.format!=='tally-backup')throw new Error('This is not a Tally backup file.');if(Number(data?.version)>5)throw new Error('This backup was created by a newer version of Tally.');pendingRestore=clone(validateBackupState(clone(incoming)))}catch(error){toast('Backup not restored: '+(error.message||'invalid file'));return}
+    try{if(data?.format&&data.format!=='tally-backup')throw new Error('This is not a CoCoin backup file.');if(Number(data?.version)>5)throw new Error('This backup was created by a newer version of CoCoin.');pendingRestore=clone(validateBackupState(clone(incoming)))}catch(error){toast('Backup not restored: '+(error.message||'invalid file'));return}
     openModal('Review backup restore','<p class="migration-copy">Restoring replaces the data currently open on this device and, when signed in, updates the shared household after confirmation. The current copy is saved as a separate local backup first.</p><div class="migration-compare"><div><strong>Current data</strong><small>'+esc(countText(state))+'</small></div><div><strong>Backup file</strong><small>'+esc(countText(incoming))+'</small></div></div><div class="modal-actions"><button type="button" class="button button-outline" data-cancel>Cancel</button><button type="button" class="button button-primary" data-restore-confirm>Restore backup</button></div>',false);
   }
   async function restoreBackup(){if(!pendingRestore)return;createMigrationBackup('Before JSON restore');state=clone(pendingRestore);if(!state.profiles.some(p=>p.id===state.current))state.current=state.profiles[0]?.id||'';pendingRestore=null;document.body.classList.toggle('dark',state.theme==='dark');save();closeModal();render();if(householdId){clearTimeout(syncTimer);syncTimer=null;await syncToCloud()}toast(navigator.onLine?'Backup restored':'Backup restored on this device · sync will resume online')}
@@ -903,7 +903,7 @@
     document.body.classList.toggle('item-details-open',next==='item-details');
     const navView=next==='item-details'?'overview':next;
     $$('.nav-item').forEach(b=>{const active=b.dataset.view===navView;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
-    document.title='Tally — '+(next==='item-details'?(detailSelection&&detailSelection.name||'Details'):({overview:'Dashboard',activity:'History',reports:'Report',settings:'Settings'})[next]);
+    document.title='CoCoin — '+(next==='item-details'?(detailSelection&&detailSelection.name||'Details'):({overview:'Dashboard',activity:'History',reports:'Report',settings:'Settings'})[next]);
     render();window.scrollTo(0,0);
   }
   function setReportSection(next){
@@ -1391,6 +1391,8 @@
       const parentColor=map.get(item.parentId)||'#91a8bd',used=new Set([parentColor.toLowerCase()]);
       items.filter(sibling=>sibling.parentId===item.parentId&&map.has(sibling.id)).forEach(sibling=>used.add(map.get(sibling.id).toLowerCase()));choose(item,used);
     });
+    const debt=roots.find(item=>String(item.name||'').trim().toLowerCase()==='debt'),gifts=roots.find(item=>String(item.name||'').trim().toLowerCase()==='gifts');
+    if(debt&&gifts){const debtColor=map.get(debt.id),giftsColor=map.get(gifts.id);map.set(debt.id,giftsColor);map.set(gifts.id,debtColor)}
     return map;
   }
   function defaultCategoryColor(type,parentId=''){
@@ -1417,7 +1419,7 @@
     const p=profile(),rows=[['date','type','flow','status','name','category','wallet','to_wallet','amount','note','author','created_at']];
     (p?.transactions||[]).forEach(t=>rows.push([t.date,t.type,t.incomeSourceEffect==='receipt'?'income-receipt':t.transferKind==='income-allocation'?'income-allocation':t.type==='transfer'?'account-transfer':t.type,isFuturePlanned(t)?'Planned':'Actual',t.name||'',cat(t.categoryId)&&cat(t.categoryId).name||'',wallet(t.walletId)&&wallet(t.walletId).name||'',wallet(t.toWalletId)&&wallet(t.toWalletId).name||'',t.amount,t.note||'',t.authorName||'',t.createdAt||'']));
     const text=rows.map(r=>r.map(x=>'"'+String(spreadsheetSafe(x)).replace(/"/g,'""')+'"').join(',')).join('\r\n'),a=document.createElement('a');
-    a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download='tally-transactions.csv';a.click();URL.revokeObjectURL(a.href);toast('CSV downloaded');
+    a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download='cocoin-transactions.csv';a.click();URL.revokeObjectURL(a.href);toast('CSV downloaded');
   }
   const demoWalletSignatures={kaspi:{name:'Kaspi Gold',icon:'💳',color:'#d8eee2',balance:325000},cash:{name:'Cash',icon:'💵',color:'#fbefda',balance:48500},savings:{name:'Rainy day',icon:'🌱',color:'#edf0df',balance:210000}};
   const demoCategorySignatures={salary:{name:'Salary',type:'income',icon:'💼',color:'#8a73b7'},freelance:{name:'Freelance',type:'income',icon:'✦',color:'#a28acb'},homecat:{name:'Home',type:'expense',icon:'🏠',color:'#7ca984',budget:160000},groceries:{name:'Groceries',type:'expense',icon:'🛒',color:'#d3a46f',budget:65000},transport:{name:'Transport',type:'expense',icon:'🚗',color:'#7ba6bc',budget:25000},shopping:{name:'Shopping',type:'expense',icon:'🛍️',color:'#c792ad',budget:28000},health:{name:'Health',type:'expense',icon:'💊',color:'#d48475',budget:15000},everyday:{name:'Everyday',type:'expense',icon:'☕',color:'#b49b7b',budget:12000}};
