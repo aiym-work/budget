@@ -194,6 +194,28 @@ select { height: 34px; padding: 0 9px; border: 1px solid var(--line); border-rad
 .budget-subcategory-row .budget-cat { padding-left: calc(var(--budget-depth, 1) * 12px); }
 .budget-save-row { display: flex; justify-content: flex-end; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .budget-edit-btn, .debt-action { padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 8px; white-space: nowrap; }
+.budget-edit-btn:disabled { opacity: .45; cursor: not-allowed; }
+.budget-move-form { padding: 10px 0 12px; border-bottom: 1px solid var(--line); }
+.budget-move-form .modal-actions { justify-content: flex-end; margin-top: 8px; }
+.budget-move-history { display: grid; }
+.budget-move-row { display: flex; align-items: center; gap: 9px; padding: 9px 0; border-top: 1px solid var(--line); }
+.budget-move-row:first-child { border-top: 0; }
+.budget-move-row.is-undone { opacity: .62; }
+.budget-move-arrow { width: 25px; height: 25px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: var(--surface-soft); color: var(--green); }
+.budget-move-copy, .reserve-copy { min-width: 0; flex: 1; }
+.budget-move-copy strong, .reserve-copy strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; }
+.budget-move-copy small, .reserve-copy small { display: block; margin-top: 3px; color: var(--muted); font-size: 8px; line-height: 1.4; }
+.budget-move-actions, .reserve-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.budget-move-event { background: color-mix(in srgb, var(--surface-soft) 55%, transparent); }
+.reserve-panel { margin: -9px 0 14px; padding: 12px 14px; }
+.reserve-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; margin: 4px 0 7px; }
+.reserve-summary > div { min-width: 0; padding: 8px 9px; border-radius: 9px; background: var(--surface-soft); }
+.reserve-summary small { display: block; color: var(--muted); font-size: 8px; }
+.reserve-summary strong { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; font-size: 11px; white-space: nowrap; }
+.reserve-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.reserve-mark { width: 25px; height: 25px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: var(--green-soft); color: var(--green); font-size: 13px; }
+.reserve-spend-note { grid-column: 1 / -1; padding: 8px 10px; border-radius: 8px; background: var(--surface-soft); color: var(--muted); font-size: 9px; }
+.transaction-copy .reserve-tag { color: var(--green); }
 .debt-overview { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 10px; }
 .debt-hero { padding: 12px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
 .debt-hero small { color: var(--muted); font-size: 8px; }
@@ -436,6 +458,18 @@ body.dark .report-tab.active { box-shadow: 0 1px 4px rgba(0,0,0,.25); }
   .budget-save-row .button { width: 100%; }
   .budget-month-tools { align-items: end; }
   .budget-month-tools .button { padding-right: 8px; padding-left: 8px; }
+  .budget-move-form .form-grid { grid-template-columns: 1fr; }
+  .budget-move-form .modal-actions { justify-content: stretch; }
+  .budget-move-form .modal-actions .button { flex: 1; }
+  .budget-move-row { flex-wrap: wrap; }
+  .budget-move-actions { width: 100%; padding-left: 34px; justify-content: flex-start; }
+  .reserve-panel { margin: -4px 0 11px; padding: 10px; }
+  .reserve-row { flex-wrap: wrap; }
+  .reserve-actions { width: 100%; padding-left: 33px; justify-content: flex-start; }
+  .reserve-actions .budget-edit-btn { min-height: 33px; padding: 7px 10px; }
+  .reserve-summary { gap: 5px; }
+  .reserve-summary > div { padding: 7px 6px; }
+  .reserve-summary strong { font-size: 9px; }
   .detail-budget-row { grid-template-columns: 105px 1fr 95px; gap: 6px; }
 }
 @media (max-width: 390px) {
