@@ -126,18 +126,23 @@
           <div class="report-kpis" id="reportKpis"></div>
           <p class="planned-report-summary" id="plannedReportSummary" hidden></p>
           <div class="reports-grid">
-            <section class="panel chart-panel">
+            <section class="panel chart-panel report-trend-panel">
               <div class="panel-heading"><div><h2>Money over time</h2><p>Income compared with spending</p></div><div class="chart-legend"><span><i class="legend-income"></i>Income</span><span><i class="legend-expense"></i>Spending</span></div></div>
               <div class="line-chart" id="lineChart"></div>
             </section>
-            <section class="panel chart-panel">
-              <div class="panel-heading"><div><h2>Where it goes</h2><p>Spending by category</p></div></div>
-              <div id="categoryChart"></div>
-            </section>
+            <div class="report-donut-grid">
+              <section class="panel chart-panel report-donut-panel">
+                <div class="panel-heading"><div><h2>Actual spending</h2><p>Where money really went</p></div></div>
+                <div id="categoryChart"></div>
+              </section>
+              <section class="panel chart-panel report-donut-panel">
+                <div class="panel-heading"><div><h2>Planned budget</h2><p>How the budget was allocated</p></div></div>
+                <div id="plannedBudgetChart"></div>
+              </section>
+            </div>
           </div>
           <section class="panel report-detail"><div class="panel-heading"><div><h2>Category details</h2><p>Spending compared with monthly limits</p></div><button class="text-link" type="button" data-report-section="budgets">Edit budgets</button></div><div id="reportCategoryDetails"></div></section>
-          <section class="panel report-detail budget-history-panel"><div class="panel-heading"><div><h2>Budget history</h2><p>Original and adjusted limits compared with actual spending</p></div></div><div id="reportBudgetHistoryRows"></div></section>
-          <section class="panel report-detail budget-adjustments-panel"><div class="panel-heading"><div><h2>Budget adjustments</h2><p id="reportBudgetAdjustmentPeriod">Transfers in the selected reporting period</p></div><button class="text-link" id="reportBudgetHistory" type="button" data-budget-history-month="">Redistribution history</button></div><div id="reportBudgetAdjustments"></div></section>
+          <section class="panel report-detail budget-history-panel"><div class="panel-heading"><h2>Budget history</h2></div><div id="reportBudgetHistoryRows"></div><div class="budget-history-moves"><h3>Redistribution history</h3><div id="reportBudgetMoveHistory"></div></div></section>
         </section>
         <section class="report-panel" id="budgetsView" data-report-panel="budgets" hidden>
           <div class="report-module-heading"><h2>Category budgets</h2><span>Monthly limits</span></div>
