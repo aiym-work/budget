@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cocoin-shell-v18';
+const CACHE_NAME = 'cocoin-shell-v19';
 const SHELL = [
   './',
   './index.html',

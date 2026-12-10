@@ -121,6 +121,9 @@
   function categoryRootBudget(p,rootId,monthKey,baseOverrides=null,excludeMoveId=''){return categoryRootBudgetSetting(p,rootId,monthKey,baseOverrides,excludeMoveId).amount}
   function categoryEffectiveLimitSetting(p,item,monthKey,baseOverrides=null,excludeMoveId=''){return item?.parentId?effectiveCategoryBudgetSetting(p,item.id,monthKey,excludeMoveId,baseOverrides):categoryRootBudgetSetting(p,item?.id,monthKey,baseOverrides,excludeMoveId)}
   function categoryEffectiveLimit(p,item,monthKey,baseOverrides=null,excludeMoveId=''){return categoryEffectiveLimitSetting(p,item,monthKey,baseOverrides,excludeMoveId).amount}
+  function categoryDefaultLimitSetting(item){return categoryBudgetSetting(item,'default')}
+  function categoryOriginalMonthLimitSetting(p,item,monthKey){return item?.parentId?categoryBudgetSetting(item,monthKey):categoryBaseBudgetTreeSetting(p,item?.id,monthKey)}
+  function budgetLimitText(setting){return setting?.configured?money(setting.amount):'No limit'}
   function categoryBudgetTree(id,monthKey=budgetMonth){const p=profile();return p?categoryRootBudget(p,id,monthKey):0}
   function categoryOwnPeriodSpendFor(p,id,monthKey,from='',to='',excludeId=''){
     return (p?.transactions||[]).filter(t=>t.id!==excludeId&&t.type==='expense'&&!t.archived&&isActualTransaction(t)&&(!monthKey||t.date.slice(0,7)===monthKey)&&(!from||t.date>=from)&&(!to||t.date<=to)&&((t.categoryId===id&&!t.subcategoryId)||t.subcategoryId===id)).reduce((sum,t)=>sum+Number(t.amount||0),0);
@@ -134,11 +137,12 @@
   }
   function categoryBudgetScopes(p,id,monthKey,from='',to='',seen=new Set()){
     const item=(p?.categories||[]).find(c=>c.id===id);if(!item||seen.has(id))return [];seen.add(id);
+    if(!item.parentId){const limit=categoryRootBudgetSetting(p,id,monthKey);if(limit.configured)return [{id,limit,spent:categoryPeriodSpendFor(p,id,'expense',monthKey,from,to)}]}
     const base=categoryBudgetSetting(item,monthKey),direct=effectiveCategoryBudgetSetting(p,id,monthKey);
-    if(!item.parentId&&base.configured)return [{id,limit:categoryRootBudgetSetting(p,id,monthKey),spent:categoryPeriodSpendFor(p,id,'expense',monthKey,from,to)}];
     if(base.configured)return [{id,limit:categoryScopeLimitSetting(p,id,monthKey),spent:categoryPeriodSpendFor(p,id,'expense',monthKey,from,to)}];
     const own=direct.configured?[{id,limit:direct,spent:categoryOwnPeriodSpendFor(p,id,monthKey,from,to)}]:[];
     const children=(p?.categories||[]).filter(child=>child.parentId===id&&child.type===item.type).flatMap(child=>categoryBudgetScopes(p,child.id,monthKey,from,to,new Set(seen)));
+    if(!direct.configured&&children.length){const unallocated=categoryOwnPeriodSpendFor(p,id,monthKey,from,to);if(unallocated>0)own.push({id,limit:budgetSetting(undefined),spent:unallocated})}
     return own.concat(children);
   }
   function budgetScopeTotals(p,monthKey,from='',to=''){
@@ -1197,15 +1201,15 @@
   function categoryDetailBudgetSummary(p,item,from,to){
     if(!p||!item||item.type!=='expense'||!from||!to||from>to)return '';
     const start=new Date(from+'T12:00:00'),end=new Date(to+'T12:00:00');if(Number.isNaN(start.valueOf())||Number.isNaN(end.valueOf()))return '';
-    let original=0,adjusted=0,spentAgainstLimits=0,remaining=0,overspent=0,configuredMonths=0,actual=0;
+    let original=0,adjusted=0,spentAgainstLimits=0,remaining=0,overspent=0,configuredMonths=0,originalConfiguredMonths=0,actual=0;
     const cursor=new Date(start.getFullYear(),start.getMonth(),1),last=new Date(end.getFullYear(),end.getMonth(),1);
     for(let count=0;cursor<=last&&count<240;count++,cursor.setMonth(cursor.getMonth()+1)){
-      const period=keyMonth(cursor),base=item.parentId?categoryBudgetSetting(item,period):categoryBaseBudgetTreeSetting(p,item.id,period),limit=categoryEffectiveLimitSetting(p,item,period),monthSpend=categoryPeriodSpendFor(p,item.id,'expense',period,from,to);actual+=monthSpend;
+      const period=keyMonth(cursor),base=categoryOriginalMonthLimitSetting(p,item,period),limit=categoryEffectiveLimitSetting(p,item,period),monthSpend=categoryPeriodSpendFor(p,item.id,'expense',period,from,to);actual+=monthSpend;
       if(!limit.configured)continue;
-      const scoped=categoryBudgetScopes(p,item.id,period,from,to),monthActual=scoped.reduce((sum,scope)=>sum+scope.spent,0);configuredMonths++;if(base.configured)original+=base.amount;adjusted+=limit.amount;spentAgainstLimits+=monthActual;remaining+=Math.max(0,limit.amount-monthActual);overspent+=Math.max(0,monthActual-limit.amount);
+      const scoped=categoryBudgetScopes(p,item.id,period,from,to),monthActual=scoped.reduce((sum,scope)=>sum+scope.spent,0);configuredMonths++;if(base.configured){original+=base.amount;originalConfiguredMonths++}adjusted+=limit.amount;spentAgainstLimits+=monthActual;remaining+=Math.max(0,limit.amount-monthActual);overspent+=Math.max(0,monthActual-limit.amount);
     }
-    if(!configuredMonths)return 'No monthly limit · Actual '+money(actual);
-    return 'Original '+money(original)+' · Adjusted '+money(adjusted)+' · Spent against limits '+money(spentAgainstLimits)+' · Remaining '+money(remaining)+' · Over '+money(overspent);
+    const defaultLimit=categoryDefaultLimitSetting(item),monthsLabel=configuredMonths>1?' · '+configuredMonths+' months':'',hasOriginal=originalConfiguredMonths>0,hasAdjusted=configuredMonths>0,originalDiff=hasOriginal!==hasAdjusted||original!==adjusted,originalText=hasOriginal?money(original):'No limit',originalMarkup=originalDiff?'<del>'+esc(originalText)+'</del>':esc(originalText);
+    return '<span class="detail-budget-metric"><small>Default limit / month</small><strong>'+esc(budgetLimitText(defaultLimit))+'</strong></span><span class="detail-budget-metric"><small>Original monthly'+monthsLabel+'</small><strong>'+originalMarkup+'</strong></span><span class="detail-budget-metric"><small>Adjusted monthly'+monthsLabel+'</small><strong>'+esc(hasAdjusted?money(adjusted):'No limit')+'</strong></span><span class="detail-budget-result"><small>Actual '+money(actual)+' · Spent against limits '+money(spentAgainstLimits)+' · Remaining '+(configuredMonths?money(remaining):'—')+' · Over '+(configuredMonths?money(overspent):'—')+'</small></span>';
   }
   function renderItemDetails(){
     const p=profile(),selection=detailSelection;if(!p||!selection)return;
@@ -1220,7 +1224,7 @@
     const matching=transactionsForItem(p,selection),activeInRange=matching.filter(t=>!t.archived&&isActualTransaction(t)&&(!from||t.date>=from)&&(!to||t.date<=to));
     let total=selection.kind==='account'?effectiveWalletBalance(p,item):item.type==='income'?matching.filter(t=>t.type==='income'&&isActualTransaction(t)&&(!from||t.date>=from)&&(!to||t.date<=to)).reduce((n,t)=>n+Number(t.amount||0),0):activeInRange.filter(t=>t.type==='expense').reduce((n,t)=>n+Number(t.amount||0),0);
     $('#detailBalance').textContent=money(total);
-    const detailBudget=$('#detailBudgetSummary');if(detailBudget){const budgetSummary=selection.kind==='category'?categoryDetailBudgetSummary(p,item,from,to):'';detailBudget.hidden=!budgetSummary;detailBudget.textContent=budgetSummary}
+    const detailBudget=$('#detailBudgetSummary');if(detailBudget){const budgetSummary=selection.kind==='category'?categoryDetailBudgetSummary(p,item,from,to):'';detailBudget.hidden=!budgetSummary;detailBudget.innerHTML=budgetSummary}
     const reservePanel=$('#accountReservePanel');
     if(selection.kind==='account'){
       reservePanel.hidden=false;
@@ -1469,7 +1473,8 @@
   function categoryForm(type,id,parentId){
     const old=id&&cat(id),selectedParent=old?old.parentId||'':parentId||'',excluded=id?descendantCategoryIds(profile(),id):new Set(),parentChoices=(profile()?.categories||[]).filter(c=>c.type===type&&c.id!==id&&!excluded.has(c.id));icon=old&&old.icon||iconSet[0];color=old&&old.color||defaultCategoryColor(type,selectedParent);
     const parentOptions='<option value="" '+(!selectedParent?'selected':'')+'>None · top level</option>'+(selectedParent&&!parentChoices.some(c=>c.id===selectedParent)?'<option value="'+esc(selectedParent)+'" selected>Existing parent · unavailable</option>':'')+parentChoices.map(c=>'<option value="'+esc(c.id)+'" '+(selectedParent===c.id?'selected':'')+'>'+(c.parentId?'↳ ':'')+esc(c.name)+(c.archived?' · archived':'')+'</option>').join('');
-    return '<form id="categoryForm" data-type="'+type+'" data-id="'+(id||'')+'"><div class="form-field"><label>Name</label><input name="name" required value="'+esc(old&&old.name||'')+'" placeholder="e.g. Family outings"></div><div class="form-field"><label>Subcategory of</label><select name="parentId">'+parentOptions+'</select></div><div class="form-field"><label>Icon</label>'+iconPickerMarkup(icon)+'</div><div class="form-field"><label>Color</label><div class="color-options">'+colors.map(c=>'<button class="color-option '+(color===c?'selected':'')+'" type="button" style="background:'+c+'" data-color="'+c+'"></button>').join('')+'</div></div>'+(type==='expense'?'<div class="form-field"><label>Default monthly limit · optional</label><input type="number" name="budget" min="0" value="'+(old&&old.budget!==undefined&&old.budget!==null?esc(old.budget):'')+'" placeholder="No limit"><small>Used for months without a saved monthly limit. Zero is a configured zero limit.</small></div>':'')+'<div class="modal-actions">'+(old?'<button type="button" class="button button-outline" data-archive-category="'+id+'">'+(old.archived?'Restore category':'Archive category')+'</button>':'<button type="button" class="button button-outline" data-cancel>Cancel</button>')+'<button class="button button-primary">'+(old?'Save changes':'Add category')+'</button></div></form>';
+    const budgetContext=old&&type==='expense'?(()=>{const p=profile(),period=budgetMonth||keyMonth(new Date()),fallback=categoryDefaultLimitSetting(old),original=categoryOriginalMonthLimitSetting(p,old,period),adjusted=categoryEffectiveLimitSetting(p,old,period),changed=original.configured!==adjusted.configured||original.amount!==adjusted.amount;return '<div class="category-budget-context" aria-label="Budget limits"><div><small>Default limit</small><strong>'+esc(budgetLimitText(fallback))+'</strong></div><div><small>Original monthly · '+esc(dateLabel(period+'-01',{month:'short',year:'numeric'}))+'</small><strong>'+(changed&&original.configured?'<del>'+esc(money(original.amount))+'</del>':esc(budgetLimitText(original)))+'</strong></div><div><small>Adjusted monthly · '+esc(dateLabel(period+'-01',{month:'short',year:'numeric'}))+'</small><strong>'+esc(budgetLimitText(adjusted))+'</strong></div><small class="category-budget-context-note">Monthly limits can be changed in Report → Budgets.</small></div>'})():'';
+    return '<form id="categoryForm" data-type="'+type+'" data-id="'+(id||'')+'"><div class="form-field"><label>Name</label><input name="name" required value="'+esc(old&&old.name||'')+'" placeholder="e.g. Family outings"></div><div class="form-field"><label>Subcategory of</label><select name="parentId">'+parentOptions+'</select></div><div class="form-field"><label>Icon</label>'+iconPickerMarkup(icon)+'</div><div class="form-field"><label>Color</label><div class="color-options">'+colors.map(c=>'<button class="color-option '+(color===c?'selected':'')+'" type="button" style="background:'+c+'" data-color="'+c+'"></button>').join('')+'</div></div>'+(type==='expense'?'<div class="form-field"><label>Default monthly limit · optional</label><input type="number" name="budget" min="0" value="'+(old&&old.budget!==undefined&&old.budget!==null?esc(old.budget):'')+'" placeholder="No limit"><small>Used for months without a saved monthly limit. Zero is a configured zero limit.</small></div>'+budgetContext:'')+'<div class="modal-actions">'+(old?'<button type="button" class="button button-outline" data-archive-category="'+id+'">'+(old.archived?'Restore category':'Archive category')+'</button>':'<button type="button" class="button button-outline" data-cancel>Cancel</button>')+'<button class="button button-primary">'+(old?'Save changes':'Add category')+'</button></div></form>';
   }
   function walletForm(id){
     const old=id&&wallet(id);icon=old&&old.icon||'💳';color=old&&old.color||'#d8eee2';
