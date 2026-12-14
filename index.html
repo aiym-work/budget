@@ -114,7 +114,7 @@
 
       <section class="view report-view" id="reportsView" aria-labelledby="reportTitle">
         <div class="page-heading report-heading">
-          <div><h1 id="reportTitle">Report</h1><p>Income, spending, budgets, and balances.</p></div>
+          <div><h1 id="reportTitle">Report</h1></div>
           <select class="period-select" id="reportPeriod" aria-label="Report period"><option value="month">This month</option><option value="six">Last 6 months</option></select>
         </div>
         <nav class="report-tabs" aria-label="Report sections">
@@ -130,16 +130,15 @@
               <div class="panel-heading"><div><h2>Money over time</h2><p>Income compared with spending</p></div><div class="chart-legend"><span><i class="legend-income"></i>Income</span><span><i class="legend-expense"></i>Spending</span></div></div>
               <div class="line-chart" id="lineChart"></div>
             </section>
-            <div class="report-donut-grid">
-              <section class="panel chart-panel report-donut-panel">
-                <div class="panel-heading"><div><h2>Actual spending</h2><p>Where money really went</p></div></div>
-                <div id="categoryChart"></div>
-              </section>
-              <section class="panel chart-panel report-donut-panel">
-                <div class="panel-heading"><div><h2>Planned budget</h2><p>How the budget was allocated</p></div></div>
-                <div id="plannedBudgetChart"></div>
-              </section>
-            </div>
+            <section class="panel report-donut-panel" aria-label="Actual spending and planned budget by category">
+              <div class="report-donut-comparison">
+                <div class="report-donut-pair">
+                  <div class="report-donut-item"><h2>Actual spending</h2><div id="categoryChart"></div></div>
+                  <div class="report-donut-item"><h2>Planned budget</h2><div id="plannedBudgetChart"></div></div>
+                </div>
+                <div class="report-shared-legend-wrap"><h3>Categories</h3><div class="report-shared-legend" id="sharedCategoryLegend"></div></div>
+              </div>
+            </section>
           </div>
           <section class="panel report-detail"><div class="panel-heading"><div><h2>Category details</h2><p>Spending compared with monthly limits</p></div><button class="text-link" type="button" data-report-section="budgets">Edit budgets</button></div><div id="reportCategoryDetails"></div></section>
           <section class="panel report-detail budget-history-panel"><div class="panel-heading"><h2>Budget history</h2></div><div id="reportBudgetHistoryRows"></div><div class="budget-history-moves"><h3>Redistribution history</h3><div id="reportBudgetMoveHistory"></div></div></section>

@@ -1173,6 +1173,24 @@
     return (p.transactions||[]).filter(t=>ids.has(t.categoryId)||ids.has(t.subcategoryId)||ids.has(t.incomeSourceId)||(t.sourceBalanceEffects||[]).some(effect=>ids.has(effect.categoryId)));
   }
   function transactionInCategoryTree(p,t,id){const ids=descendantCategoryIds(p,id);return ids.has(t.categoryId)||ids.has(t.subcategoryId)}
+  function categorySubcategoryBudgetStats(p,item,from,to){
+    if(!p||!item||item.type!=='expense')return null;
+    const start=parseDateKey(from),end=parseDateKey(to);if(!start||!end||from>to)return null;
+    let actual=0,adjusted=0,spentAgainstLimits=0,remaining=0,overspending=0,configuredMonths=0;
+    const cursor=new Date(start.getFullYear(),start.getMonth(),1),last=new Date(end.getFullYear(),end.getMonth(),1);
+    for(let count=0;cursor<=last&&count<240;count++,cursor.setMonth(cursor.getMonth()+1)){
+      const period=keyMonth(cursor),monthActual=categoryPeriodSpendFor(p,item.id,'expense',period,from,to);actual+=monthActual;
+      const scopes=categoryBudgetScopes(p,item.id,period,from,to).filter(scope=>scope.limit.configured);
+      if(!scopes.length)continue;
+      configuredMonths++;
+      scopes.forEach(scope=>{
+        const limit=Number(scope.limit.amount)||0,spend=Number(scope.spent)||0;
+        adjusted+=limit;spentAgainstLimits+=spend;remaining+=Math.max(0,limit-spend);overspending+=Math.max(0,spend-limit);
+      });
+    }
+    const configured=configuredMonths>0,utilization=adjusted>0?Math.min(100,spentAgainstLimits/adjusted*100):spentAgainstLimits>0?100:0;
+    return {actual,adjusted,spentAgainstLimits,remaining,overspending,configured,configuredMonths,utilization};
+  }
   function renderSubcategoryDetails(p,item,rows,activeInRange,total){
     const section=$('#detailSubcategories'),list=$('#detailSubcategoryList');
     if(!section||!list)return;
@@ -1193,7 +1211,11 @@
       const title=isNone?'None':group.item.name,percent=shareTotal?Math.min(100,(group.amount/shareTotal)*100):0,color=isNone?'#9aa19c':reportColors?.get(group.item.id)||group.item.color||item.color||'#7ca984';
       const controls=isNone?'':group.item.archived?'<button type="button" class="budget-edit-btn" data-edit-category="'+esc(group.item.id)+'">Edit</button><button type="button" class="budget-edit-btn" data-restore-category="'+esc(group.item.id)+'">Restore</button>':'<button type="button" class="budget-edit-btn" data-edit-category="'+esc(group.item.id)+'">Edit</button><button type="button" class="budget-edit-btn" data-archive-category="'+esc(group.item.id)+'">Archive</button>';
       const transactionRows=transactionListMarkup(group.rows,{kind:'category',id:isNone?item.id:group.item.id},'No transactions for this subcategory in the selected range.');
-      return '<article class="subcategory-detail-row'+(!isNone&&group.item.archived?' archived-row':'')+'"><div class="subcategory-detail-heading"><span class="category-icon" style="background:'+color+'20;color:'+esc(color)+'">'+(isNone?'?':esc(group.item.icon||'◦'))+'</span><span class="subcategory-detail-copy"><strong>'+esc(title)+(group.item?.archived?' · Archived':'')+'</strong><small>'+money(group.amount)+' · '+percent.toFixed(0)+'%</small></span><span class="subcategory-detail-actions">'+controls+'</span></div><div class="detail-track"><i style="width:'+percent.toFixed(2)+'%;--track:'+esc(color)+'"></i></div><details class="subcategory-history"><summary>'+group.rows.length+' transaction'+(group.rows.length===1?'':'s')+'</summary><div class="activity-list">'+transactionRows+'</div></details></article>';
+      if(item.type!=='expense')return '<article class="subcategory-detail-row'+(!isNone&&group.item.archived?' archived-row':'')+'"><div class="subcategory-detail-heading"><span class="category-icon" style="background:'+color+'20;color:'+esc(color)+'">'+(isNone?'?':esc(group.item.icon||'◦'))+'</span><span class="subcategory-detail-copy"><strong>'+esc(title)+(group.item?.archived?' · Archived':'')+'</strong><small>'+money(group.amount)+' · '+percent.toFixed(0)+'%</small></span><span class="subcategory-detail-actions">'+controls+'</span></div><div class="detail-track"><i style="width:'+percent.toFixed(2)+'%;--track:'+esc(color)+'"></i></div><details class="subcategory-history"><summary>'+group.rows.length+' transaction'+(group.rows.length===1?'':'s')+'</summary><div class="activity-list">'+transactionRows+'</div></details></article>';
+      const budget=!isNone?categorySubcategoryBudgetStats(p,group.item,detailFrom,detailTo):null,hasLimit=!!budget?.configured,utilization=budget?.utilization||0,adjustedLabel=budget?.configuredMonths>1?'Adjusted budget · '+budget.configuredMonths+' months':'Adjusted monthly budget';
+      const spendingShare='<div class="subcategory-spending-share"><span>Spending share</span><strong>'+percent.toFixed(0)+'% · '+money(group.amount)+'</strong></div>';
+      const budgetDetails=budget?'<div class="subcategory-budget-metrics"><span><small>'+adjustedLabel+'</small><strong>'+(hasLimit?money(budget.adjusted):'No limit')+'</strong></span><span><small>Actual spending</small><strong>'+money(budget.actual)+'</strong></span><span><small>Remaining budget</small><strong>'+(hasLimit?money(budget.remaining):'—')+'</strong></span></div><div class="subcategory-budget-utilization"><div class="detail-track"><i style="width:'+utilization.toFixed(2)+'%;--track:'+esc(color)+'"></i></div><small>'+(hasLimit?utilization.toFixed(0)+'% of budget used':'No limit')+'</small></div>'+(budget.overspending>0?'<small class="subcategory-over-label">Overspending · '+money(budget.overspending)+'</small>':''):'';
+      return '<article class="subcategory-detail-row'+(!isNone&&group.item.archived?' archived-row':'')+'"><div class="subcategory-detail-heading"><span class="category-icon" style="background:'+color+'20;color:'+esc(color)+'">'+(isNone?'?':esc(group.item.icon||'◦'))+'</span><span class="subcategory-detail-copy"><strong>'+esc(title)+(group.item?.archived?' · Archived':'')+'</strong></span><span class="subcategory-detail-actions">'+controls+'</span></div>'+spendingShare+budgetDetails+'<details class="subcategory-history"><summary>'+group.rows.length+' transaction'+(group.rows.length===1?'':'s')+'</summary><div class="activity-list">'+transactionRows+'</div></details></article>';
     };
     list.innerHTML=(children.length?groupMarkup({item:{name:'None'},amount:noneAmount,rows:noneVisibleRows},true):'')+groups.map(group=>groupMarkup(group)).join('')+(children.length?'':'<div class="empty-state">No subcategories yet. Add one to group this category’s transactions.</div>');
     $('#detailAddSubcategory').hidden=!item;
@@ -1360,14 +1382,15 @@
     const p=profile(),reportMonths=periods.map(period=>keyMonth(period.date)),reportColors=categoryReportColorMap(p),roots=cats('expense').filter(c=>!c.parentId);
     const periodActual=roots.map(c=>({c,n:reportMonths.reduce((sum,key)=>sum+categoryPeriodSpendFor(p,c.id,'expense',key),0),color:reportColors.get(c.id)||c.color||'#7ca984'})).filter(item=>item.n>0);
     const periodBudget=roots.map(c=>({c,n:reportMonths.reduce((sum,key)=>{const setting=categoryEffectiveLimitSetting(p,c,key);return sum+(setting.configured?setting.amount:0)},0),color:reportColors.get(c.id)||c.color||'#7ca984'})).filter(item=>item.n>0);
-    const donutMarkup=(items,caption,emptyText)=>{
-      const total=items.reduce((sum,item)=>sum+item.n,0);if(!items.length||total<=0)return '<div class="chart-empty">'+emptyText+'</div>';
-      const sorted=items.slice().sort((a,b)=>b.n-a.n),visible=sorted.length>6?sorted.slice(0,5).concat([{c:{name:'Other'},n:sorted.slice(5).reduce((sum,item)=>sum+item.n,0),color:'#aaa6b7'}]):sorted;
-      let angle=0;const stops=visible.map(item=>{const start=angle;angle+=item.n/total*100;return esc(item.color)+' '+start+'% '+angle+'%'});
-      return '<div class="donut-wrap"><div class="donut-chart" style="background:conic-gradient('+stops.join(',')+')"><div class="donut-center">'+money(total)+'<small>'+esc(caption)+'</small></div></div><div class="donut-legend">'+visible.map(item=>'<div class="donut-legend-row"><span><i style="--legend:'+esc(item.color)+'"></i>'+esc(item.c.name)+'</span><strong>'+Math.round(item.n/total*100)+'%</strong></div>').join('')+'</div></div>';
+    const donutMarkup=(items,caption)=>{
+      const total=items.reduce((sum,item)=>sum+item.n,0),hasData=items.length>0&&total>0;let angle=0;
+      const stops=hasData?items.map(item=>{const start=angle;angle+=item.n/total*100;return esc(item.color)+' '+start+'% '+angle+'%'}):[];
+      return '<div class="donut-chart'+(hasData?'':' is-empty')+'"'+(hasData?' style="background:conic-gradient('+stops.join(',')+')"':'')+'><div class="donut-center">'+money(total)+'<small>'+esc(caption)+'</small></div></div>';
     };
-    $('#categoryChart').innerHTML=donutMarkup(periodActual,'spent','No actual spending in this period.');
-    $('#plannedBudgetChart').innerHTML=donutMarkup(periodBudget,'planned','No planned budget limits in this period.');
+    $('#categoryChart').innerHTML=donutMarkup(periodActual,'spent');
+    $('#plannedBudgetChart').innerHTML=donutMarkup(periodBudget,'planned');
+    const actualById=new Map(periodActual.map(item=>[item.c.id,item.n])),budgetById=new Map(periodBudget.map(item=>[item.c.id,item.n])),sharedCategories=roots.filter(item=>(actualById.get(item.id)||0)>0||(budgetById.get(item.id)||0)>0);
+    $('#sharedCategoryLegend').innerHTML=sharedCategories.map(item=>'<div class="report-shared-legend-row"><i style="--legend:'+esc(reportColors.get(item.id)||item.color||'#7ca984')+'"></i><span>'+esc(item.name)+'</span></div>').join('')||'<span class="report-shared-legend-empty">No category spending or budgets in this period.</span>';
     const max=Math.max(1,...periods.map(x=>Math.max(x.income,x.expense)));
     $('#lineChart').innerHTML='<div style="height:190px;display:grid;grid-template-columns:repeat('+periods.length+',1fr);gap:8px;padding:12px 4px 0;border-bottom:1px solid #eef0f1">'+periods.map(x=>'<div style="height:100%;display:grid;grid-template-rows:1fr auto;align-items:end;min-width:0"><div style="height:100%;display:flex;align-items:end;justify-content:center;gap:4px"><i title="Income '+money(x.income)+'" style="width:20%;height:'+Math.max(2,x.income/max*100)+'%;background:#81aa8b;border-radius:4px 4px 0 0"></i><i title="Spending '+money(x.expense)+'" style="width:20%;height:'+Math.max(2,x.expense/max*100)+'%;background:#d6a36c;border-radius:4px 4px 0 0"></i></div><small style="font-size:8px;color:#99a29b;text-align:center;padding:4px 0">'+x.label+'</small></div>').join('')+'</div>';
     $('#reportCategoryDetails').innerHTML=cats('expense').filter(c=>!c.parentId).map(c=>{const categoryColor=reportColors.get(c.id)||c.color||'#7ca984',limit=categoryEffectiveLimitSetting(profile(),c,keyMonth(month)),amount=limit.configured?categoryBudgetScopes(profile(),c.id,keyMonth(month)).reduce((sum,scope)=>sum+scope.spent,0):spent(c.id);return '<div class="detail-budget-row"><span class="category-info"><span class="category-icon" style="background:'+categoryColor+'20;color:'+categoryColor+'">'+esc(c.icon)+'</span><strong>'+esc(c.name)+'</strong></span><span class="detail-track"><i style="width:'+(limit.configured&&limit.amount>0?Math.min(100,amount/limit.amount*100):0)+'%;--track:'+categoryColor+'"></i></span><span class="detail-number">'+money(amount)+(limit.configured?' / '+money(limit.amount):'')+'</span></div>'}).join('');
